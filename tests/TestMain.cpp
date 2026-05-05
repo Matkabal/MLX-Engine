@@ -1,0 +1,26 @@
+#include <exception>
+#include <iostream>
+
+bool RunEcsWorldTests();
+bool RunSceneAssetTests();
+
+int main()
+{
+    try
+    {
+        if (!RunEcsWorldTests())
+        {
+            return 1;
+        }
+        if (!RunSceneAssetTests())
+        {
+            return 1;
+        }
+    }
+    catch (const std::exception& ex)
+    {
+        std::cerr << ex.what() << '\n';
+        return 1;
+    }
+    return 0;
+}

@@ -3,15 +3,6 @@ AGENTS.md
 agents.md
 [Aa]GENTS.md
 
-# Build outputs
-build/
-build*/
-out/
-Debug/
-Release/
-x64/
-Win32/
-
 # CMake
 CMakeFiles/
 CMakeCache.txt
@@ -32,7 +23,4 @@ compile_commands.json
 *.tlog
 *.lastbuildstate
 
-# Logs
-log/
-logs/
 *.log
