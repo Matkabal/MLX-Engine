@@ -1,8 +1,11 @@
 #include "editor/InspectorPanel.h"
 
+#include "scene/components/CameraComponent.h"
+#include "scene/components/LightComponent.h"
 #include "scene/components/MaterialComponent.h"
 #include "scene/components/MeshRendererComponent.h"
 #include "scene/components/NameComponent.h"
+#include "scene/components/SceneObjectComponent.h"
 #include "scene/components/TransformComponent.h"
 
 #if DX11_WITH_IMGUI
@@ -28,6 +31,10 @@ namespace editor
         }
 
         ImGui::Text("Entity: %u", static_cast<unsigned int>(selectedEntity));
+        if (const auto* object = scene.Components().Get<scene::SceneObjectComponent>(selectedEntity))
+        {
+            ImGui::Text("Object Id: %llu", static_cast<unsigned long long>(object->id));
+        }
 
         if (auto* name = scene.Components().Get<scene::NameComponent>(selectedEntity))
         {
@@ -54,6 +61,32 @@ namespace editor
                 ImGui::DragFloat3("Position", &transform->local.position.x, 0.05f);
                 ImGui::DragFloat3("Rotation", &transform->local.rotationRadians.x, 0.02f);
                 ImGui::DragFloat3("Scale", &transform->local.scale.x, 0.02f);
+            }
+        }
+
+        if (auto* camera = scene.Components().Get<scene::CameraComponent>(selectedEntity))
+        {
+            if (ImGui::CollapsingHeader("CameraComponent", ImGuiTreeNodeFlags_DefaultOpen))
+            {
+                ImGui::DragFloat("FOV", &camera->fovRadians, 0.01f, 0.2f, 2.6f);
+                ImGui::DragFloat("Near", &camera->nearPlane, 0.01f, 0.01f, 10.0f);
+                ImGui::DragFloat("Far", &camera->farPlane, 1.0f, 1.0f, 5000.0f);
+                ImGui::Checkbox("Primary", &camera->primary);
+            }
+        }
+
+        if (auto* light = scene.Components().Get<scene::LightComponent>(selectedEntity))
+        {
+            if (ImGui::CollapsingHeader("LightComponent", ImGuiTreeNodeFlags_DefaultOpen))
+            {
+                int type = static_cast<int>(light->type);
+                if (ImGui::Combo("Type", &type, "Directional\0Point\0"))
+                {
+                    light->type = static_cast<scene::LightType>(type);
+                }
+                ImGui::ColorEdit3("Color", &light->color.x);
+                ImGui::DragFloat("Intensity", &light->intensity, 0.05f, 0.0f, 100.0f);
+                ImGui::DragFloat("Range", &light->range, 0.1f, 0.1f, 1000.0f);
             }
         }
 

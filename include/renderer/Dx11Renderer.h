@@ -15,12 +15,13 @@
 #include "renderer/Dx11Context.h"
 #include "renderer/Mesh.h"
 #include "renderer/Dx11ShaderProgram.h"
+#include "renderer/IRenderer.h"
 #include "renderer/ShaderLibrary.h"
 #include "scene/Scene.h"
 
 namespace renderer
 {
-    class Dx11Renderer
+    class Dx11Renderer final : public IRenderer
     {
     public:
         Dx11Renderer() = default;
@@ -30,12 +31,12 @@ namespace renderer
         Dx11Renderer& operator=(const Dx11Renderer&) = delete;
 
         bool Initialize(
-            Dx11Context& context,
+            IRenderContext& context,
             assets::AssetManager& assetManager,
-            const assets::MaterialLibrary& materials);
-        void OnResize(uint32_t width, uint32_t height);
-        void SetCameraMatrices(const math::Mat4& view, const math::Mat4& projection);
-        void RenderFrame(Dx11Context& context, const std::vector<scene::RenderEntity>& renderList);
+            const assets::MaterialLibrary& materials) override;
+        void OnResize(uint32_t width, uint32_t height) override;
+        void SetCameraMatrices(const math::Mat4& view, const math::Mat4& projection) override;
+        void RenderFrame(IRenderContext& context, const std::vector<scene::RenderEntity>& renderList) override;
 
     private:
         struct RenderVertex

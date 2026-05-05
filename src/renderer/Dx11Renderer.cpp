@@ -19,16 +19,23 @@ namespace renderer
     } // namespace
 
     bool Dx11Renderer::Initialize(
-        Dx11Context& context,
+        IRenderContext& context,
         assets::AssetManager& assetManager,
         const assets::MaterialLibrary& materials)
     {
-        context_ = &context;
+        if (context.GetBackendType() != RenderBackendType::DirectX11)
+        {
+            LOG_ERROR("Dx11Renderer", "Initialize", "DX11 renderer received a non-DX11 render context.");
+            return false;
+        }
+
+        auto& dxContext = static_cast<Dx11Context&>(context);
+        context_ = &dxContext;
         assetManager_ = &assetManager;
         materials_ = &materials;
         renderObjectCache_.clear();
 
-        auto* device = context.GetDevice();
+        auto* device = dxContext.GetDevice();
         if (!device)
         {
             LOG_ERROR("Dx11Renderer", "Initialize", "Device is null.");
@@ -76,9 +83,15 @@ namespace renderer
         projectionMatrix_ = projection;
     }
 
-    void Dx11Renderer::RenderFrame(Dx11Context& context, const std::vector<scene::RenderEntity>& renderList)
+    void Dx11Renderer::RenderFrame(IRenderContext& context, const std::vector<scene::RenderEntity>& renderList)
     {
-        auto* deviceContext = context.GetDeviceContext();
+        if (context.GetBackendType() != RenderBackendType::DirectX11)
+        {
+            return;
+        }
+
+        auto& dxContext = static_cast<Dx11Context&>(context);
+        auto* deviceContext = dxContext.GetDeviceContext();
         if (!deviceContext || !assetManager_)
         {
             return;

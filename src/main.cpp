@@ -27,6 +27,8 @@
 #include "renderer/Dx11Renderer.h"
 #include "scene/Scene.h"
 #include "scene/SceneRenderer.h"
+#include "scene/components/CameraComponent.h"
+#include "scene/components/LightComponent.h"
 #include "scene/components/MeshRendererComponent.h"
 #include "scene/components/NameComponent.h"
 #include "scene/components/TransformComponent.h"
@@ -151,6 +153,10 @@ public:
 
     void OnMouseMove(int32_t x, int32_t y) override
     {
+        if (editorUi_.WantsCaptureMouse())
+        {
+            return;
+        }
         const uint32_t viewportHeight = GetViewportHeight();
         cursorInsideViewport_ = (x >= 0 && y >= 0 && static_cast<uint32_t>(x) < width_ && static_cast<uint32_t>(y) < viewportHeight);
         if (!cursorInsideViewport_ || width_ == 0 || viewportHeight == 0)
@@ -188,6 +194,10 @@ public:
 
     void OnMouseButton(bool leftDown) override
     {
+        if (editorUi_.WantsCaptureMouse())
+        {
+            return;
+        }
         inputSystem_.SetLeftMouse(leftDown);
         if (!cursorInsideViewport_)
         {
@@ -298,10 +308,12 @@ public:
             if (type == kPayloadTypeEntity)
             {
                 selectedEntity_ = static_cast<ecs::Entity>(PayloadValue(payload));
+                editorUi_.SetSelectedEntity(selectedEntity_);
             }
             else
             {
                 selectedEntity_ = ecs::kInvalidEntity;
+                editorUi_.SetSelectedEntity(selectedEntity_);
             }
         }
     }
@@ -309,40 +321,22 @@ public:
 private:
     void NormalizeLegacySceneObjects(std::vector<assets::SceneObjectSpec>& objects) const
     {
-        // Legacy scenes may contain one entry per mesh (meshIndex>=0) for the same asset.
-        // New format expects one entity per asset (meshIndex=-1, primitiveIndex=-1).
-        std::unordered_map<std::string, assets::SceneObjectSpec> merged{};
-        merged.reserve(objects.size());
-
-        for (const auto& obj : objects)
+        scene::SceneObjectId nextId = 1;
+        for (auto& spec : objects)
         {
-            if (obj.assetPath.empty())
+            if (spec.id == scene::kInvalidSceneObjectId)
             {
-                continue;
+                spec.id = nextId++;
+            }
+            else if (spec.id >= nextId)
+            {
+                nextId = spec.id + 1;
             }
 
-            auto it = merged.find(obj.assetPath);
-            if (it == merged.end())
+            if (spec.type == scene::SceneObjectType::Mesh && spec.name.empty() && !spec.assetPath.empty())
             {
-                assets::SceneObjectSpec root = obj;
-                root.meshIndex = -1;
-                root.primitiveIndex = -1;
-                merged.emplace(obj.assetPath, std::move(root));
-                continue;
+                spec.name = std::filesystem::path(spec.assetPath).stem().string();
             }
-
-            // Keep transform from a full-asset entry when present.
-            if (obj.meshIndex < 0 && obj.primitiveIndex < 0)
-            {
-                it->second.transform = obj.transform;
-            }
-        }
-
-        objects.clear();
-        objects.reserve(merged.size());
-        for (auto& [_, spec] : merged)
-        {
-            objects.push_back(std::move(spec));
         }
     }
 
@@ -379,27 +373,70 @@ private:
         scene_.Clear();
         for (const auto& obj : objects)
         {
-            const ecs::Entity e = scene_.CreateEntity();
-            scene_.Components().Add<scene::MeshRendererComponent>(
-                e,
-                scene::MeshRendererComponent{obj.assetPath, obj.meshIndex, obj.primitiveIndex, true});
-            const std::string loadedName = std::filesystem::path(obj.assetPath).stem().string();
-            scene_.Components().Add<scene::NameComponent>(e, scene::NameComponent{loadedName.empty() ? "Entity" : loadedName});
-            scene::TransformComponent tr{};
-            tr.local = obj.transform;
-            scene_.Components().Add<scene::TransformComponent>(e, tr);
+            const std::string objectName = obj.name.empty()
+                ? (obj.assetPath.empty() ? "Entity" : std::filesystem::path(obj.assetPath).stem().string())
+                : obj.name;
+
+            if (obj.type == scene::SceneObjectType::Mesh)
+            {
+                const scene::SceneObjectId objectId = scene_.CreateMeshObject(
+                    obj.assetPath,
+                    obj.meshIndex,
+                    obj.primitiveIndex,
+                    obj.transform,
+                    objectName,
+                    scene::kInvalidSceneObjectId,
+                    obj.id);
+                const ecs::Entity entity = scene_.FindEntity(objectId);
+                if (auto* mesh = scene_.Components().Get<scene::MeshRendererComponent>(entity))
+                {
+                    mesh->visible = obj.visible;
+                }
+            }
+            else
+            {
+                const scene::SceneObjectId objectId = scene_.CreateObject(
+                    obj.type,
+                    objectName,
+                    scene::kInvalidSceneObjectId,
+                    obj.id);
+                const ecs::Entity entity = scene_.FindEntity(objectId);
+                if (auto* transform = scene_.Components().Get<scene::TransformComponent>(entity))
+                {
+                    transform->local = obj.transform;
+                }
+                if (auto* camera = scene_.Components().Get<scene::CameraComponent>(entity))
+                {
+                    camera->fovRadians = obj.camera.fovRadians;
+                    camera->nearPlane = obj.camera.nearPlane;
+                    camera->farPlane = obj.camera.farPlane;
+                    camera->primary = obj.camera.primary;
+                }
+                if (auto* light = scene_.Components().Get<scene::LightComponent>(entity))
+                {
+                    light->type = obj.light.type;
+                    light->color = obj.light.color;
+                    light->intensity = obj.light.intensity;
+                    light->range = obj.light.range;
+                }
+            }
+        }
+        for (const auto& obj : objects)
+        {
+            if (obj.parentId != scene::kInvalidSceneObjectId)
+            {
+                scene_.ReparentObject(obj.id, obj.parentId);
+            }
         }
         SaveSceneFromEcs();
 
         if (scene_.BuildRenderList().empty())
         {
-            const ecs::Entity e = scene_.CreateEntity();
-            scene_.Components().Add<scene::MeshRendererComponent>(e, scene::MeshRendererComponent{"triangle.gltf", -1, -1, true});
-            scene_.Components().Add<scene::NameComponent>(e, scene::NameComponent{"triangle"});
-            scene_.Components().Add<scene::TransformComponent>(e, scene::TransformComponent{});
+            scene_.CreateMeshObject("triangle.gltf", -1, -1, math::Transform{}, "triangle");
             SaveSceneFromEcs();
         }
         selectedEntity_ = ecs::kInvalidEntity;
+        editorUi_.SetSelectedEntity(selectedEntity_);
         return true;
     }
 
@@ -417,35 +454,19 @@ private:
             finalTransform.scale = cfg.objects[0].transform.scale;
         }
 
-        const ecs::Entity rootEntity = scene_.CreateEntity();
-        scene::TransformComponent rootTc{};
-        rootTc.local = finalTransform;
-        scene_.Components().Add<scene::TransformComponent>(rootEntity, rootTc);
-        scene_.Components().Add<scene::NameComponent>(
-            rootEntity,
-            scene::NameComponent{std::filesystem::path(assetFileName).stem().string()});
-        scene_.Components().Add<scene::MeshRendererComponent>(
-            rootEntity,
-            scene::MeshRendererComponent{assetFileName, -1, -1, true});
+        const scene::SceneObjectId objectId = scene_.CreateMeshObject(
+            assetFileName,
+            -1,
+            -1,
+            finalTransform,
+            std::filesystem::path(assetFileName).stem().string());
+        selectedEntity_ = scene_.FindEntity(objectId);
+        editorUi_.SetSelectedEntity(selectedEntity_);
     }
 
     void SaveSceneFromEcs()
     {
-        std::vector<assets::SceneObjectSpec> out;
-        const auto renderList = scene_.BuildRenderList();
-        out.reserve(renderList.size());
-        for (const auto& item : renderList)
-        {
-            assets::SceneObjectSpec s{};
-            s.assetPath = item.assetPath;
-            s.meshIndex = item.meshIndex;
-            s.primitiveIndex = item.primitiveIndex;
-            if (const auto* t = scene_.Components().Get<scene::TransformComponent>(item.entity))
-            {
-                s.transform = t->local;
-            }
-            out.push_back(std::move(s));
-        }
+        const auto out = scene_.ExportSceneObjects();
         std::string err;
         assets::SceneRepository::SaveScene(activeScenePath_, out, &err);
     }
@@ -456,8 +477,9 @@ private:
         {
             return;
         }
-        scene_.DestroyEntity(selectedEntity_);
+        scene_.DestroyObject(scene_.GetObjectId(selectedEntity_));
         selectedEntity_ = ecs::kInvalidEntity;
+        editorUi_.SetSelectedEntity(selectedEntity_);
         SaveSceneFromEcs();
         RefreshSceneTree();
     }
@@ -833,12 +855,16 @@ private:
             return;
         }
         editorUi_.BeginFrame();
-        const editor::CameraGizmoDelta gizmoDelta = DrawCameraGizmo();
-        UpdateCameraInput(dtSeconds, gizmoDelta);
         editorUi_.Update(scene_, assetManager_, dtSeconds);
+        selectedEntity_ = editorUi_.SelectedEntity();
+        const float aspect = (GetViewportHeight() > 0)
+            ? (static_cast<float>(width_) / static_cast<float>(GetViewportHeight()))
+            : (16.0f / 9.0f);
+        renderer_.SetCameraMatrices(editorUi_.Camera().GetView(), editorUi_.Camera().GetProjection(aspect));
         sceneRenderer_.Render(scene_, dxContext_, renderer_);
         editorUi_.EndFrame();
         dxContext_.EndFrame();
+        SaveSceneFromEcs();
     }
 
 private:

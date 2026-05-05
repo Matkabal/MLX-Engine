@@ -39,12 +39,23 @@ add_executable(dx11_m0 WIN32
     src/scene/Scene.cpp
     src/scene/SceneRenderer.cpp
     src/scene/systems/TransformSystem.cpp
+    third_party/imgui/imgui.cpp
+    third_party/imgui/imgui_draw.cpp
+    third_party/imgui/imgui_tables.cpp
+    third_party/imgui/imgui_widgets.cpp
+    third_party/imgui/backends/imgui_impl_win32.cpp
+    third_party/imgui/backends/imgui_impl_dx11.cpp
+    third_party/ImGuizmo/src/ImGuizmo.cpp
 )
 
 target_include_directories(dx11_m0 PRIVATE
     include
     third_party/tinygltf
     third_party/stb
+    third_party/imgui
+    third_party/imgui/backends
+    third_party/ImGuizmo
+    third_party/ImGuizmo/src
 )
 
 target_link_libraries(dx11_m0 PRIVATE

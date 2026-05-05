@@ -17,7 +17,7 @@ namespace editor
 
     void GizmoSystem::Update(scene::Scene& scene, ecs::Entity selected, const SceneCamera& camera, const GizmoInput& input)
     {
-        if (selected == ecs::kInvalidEntity || mode_ != GizmoMode::Translate)
+        if (selected == ecs::kInvalidEntity)
         {
             activeAxis_ = Axis::None;
             return;
@@ -42,6 +42,8 @@ namespace editor
             {
                 dragOriginWorld_ = center;
                 initialPosition_ = transform->local.position;
+                initialRotation_ = transform->local.rotationRadians;
+                initialScale_ = transform->local.scale;
                 const math::Vec3 axisDir = AxisDirection(activeAxis_);
                 dragPlaneNormal_ = BuildDragPlaneNormal(axisDir, ray);
                 const PlaneHit startHit = IntersectRayPlane(ray, dragOriginWorld_, dragPlaneNormal_);
@@ -58,18 +60,35 @@ namespace editor
 
         if (activeAxis_ != Axis::None && input.leftHeld)
         {
-            const PlaneHit hit = IntersectRayPlane(ray, dragOriginWorld_, dragPlaneNormal_);
-            if (!hit.hit)
-            {
-                return;
-            }
-
-            // Delta projection:
-            // move amount is projection of drag vector over selected gizmo axis.
             const math::Vec3 axisDir = AxisDirection(activeAxis_);
-            const math::Vec3 drag = hit.point - dragStartPoint_;
-            const float move = math::Dot(drag, axisDir);
-            transform->local.position = initialPosition_ + (axisDir * move);
+            if (mode_ == GizmoMode::Translate)
+            {
+                const PlaneHit hit = IntersectRayPlane(ray, dragOriginWorld_, dragPlaneNormal_);
+                if (!hit.hit)
+                {
+                    return;
+                }
+
+                // Delta projection:
+                // move amount is projection of drag vector over selected gizmo axis.
+                const math::Vec3 drag = hit.point - dragStartPoint_;
+                const float move = math::Dot(drag, axisDir);
+                transform->local.position = initialPosition_ + (axisDir * move);
+            }
+            else if (mode_ == GizmoMode::Rotate)
+            {
+                const float delta = (input.mouseDelta.x - input.mouseDelta.y) * 0.015f;
+                transform->local.rotationRadians = initialRotation_ + (axisDir * delta);
+            }
+            else if (mode_ == GizmoMode::Scale)
+            {
+                const float delta = (input.mouseDelta.x - input.mouseDelta.y) * 0.02f;
+                math::Vec3 nextScale = initialScale_ + (axisDir * delta);
+                nextScale.x = (nextScale.x < 0.05f) ? 0.05f : nextScale.x;
+                nextScale.y = (nextScale.y < 0.05f) ? 0.05f : nextScale.y;
+                nextScale.z = (nextScale.z < 0.05f) ? 0.05f : nextScale.z;
+                transform->local.scale = nextScale;
+            }
         }
 
         if (input.leftReleased)
@@ -160,4 +179,3 @@ namespace editor
         return planeNormal;
     }
 }
-

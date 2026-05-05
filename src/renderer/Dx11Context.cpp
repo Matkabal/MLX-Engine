@@ -6,6 +6,7 @@ namespace renderer
     bool Dx11Context::Initialize(HWND hwnd, uint32_t width, uint32_t height)
     {
         LOG_METHOD("Dx11Context", "Initialize");
+        hwnd_ = hwnd;
         width_ = width;
         height_ = height;
         viewportX_ = 0;
@@ -51,6 +52,7 @@ namespace renderer
         ThrowIfFailed(hr, "Failed to create D3D11 device and swap chain.");
 
         CreateBackBufferView();
+        CreateDepthStencilResources();
         UpdateViewport();
         return true;
     }
@@ -70,11 +72,14 @@ namespace renderer
 
         deviceContext_->OMSetRenderTargets(0, nullptr, nullptr);
         rtv_.Reset();
+        dsv_.Reset();
+        depthTexture_.Reset();
 
         const HRESULT hr = swapChain_->ResizeBuffers(0, width_, height_, DXGI_FORMAT_UNKNOWN, 0);
         ThrowIfFailed(hr, "Failed to resize swap chain buffers.");
 
         CreateBackBufferView();
+        CreateDepthStencilResources();
         UpdateViewport();
     }
 
@@ -95,8 +100,12 @@ namespace renderer
             return false;
         }
 
-        deviceContext_->OMSetRenderTargets(1, rtv_.GetAddressOf(), nullptr);
+        deviceContext_->OMSetRenderTargets(1, rtv_.GetAddressOf(), dsv_.Get());
         deviceContext_->ClearRenderTargetView(rtv_.Get(), clearColor);
+        if (dsv_)
+        {
+            deviceContext_->ClearDepthStencilView(dsv_.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+        }
         deviceContext_->RSSetViewports(1, &viewport_);
         return true;
     }
@@ -122,6 +131,30 @@ namespace renderer
 
         hr = device_->CreateRenderTargetView(backBuffer.Get(), nullptr, rtv_.GetAddressOf());
         ThrowIfFailed(hr, "Failed to create render target view.");
+    }
+
+    void Dx11Context::CreateDepthStencilResources()
+    {
+        LOG_METHOD("Dx11Context", "CreateDepthStencilResources");
+        if (!device_ || width_ == 0 || height_ == 0)
+        {
+            return;
+        }
+
+        D3D11_TEXTURE2D_DESC depthDesc{};
+        depthDesc.Width = width_;
+        depthDesc.Height = height_;
+        depthDesc.MipLevels = 1;
+        depthDesc.ArraySize = 1;
+        depthDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        depthDesc.SampleDesc.Count = 1;
+        depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+
+        HRESULT hr = device_->CreateTexture2D(&depthDesc, nullptr, depthTexture_.GetAddressOf());
+        ThrowIfFailed(hr, "Failed to create depth texture.");
+
+        hr = device_->CreateDepthStencilView(depthTexture_.Get(), nullptr, dsv_.GetAddressOf());
+        ThrowIfFailed(hr, "Failed to create depth stencil view.");
     }
 
     void Dx11Context::UpdateViewport()

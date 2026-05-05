@@ -26,6 +26,7 @@ namespace editor
     {
     public:
         void Update(const SceneCameraInput& input, float dtSeconds);
+        void FocusOn(const math::Vec3& point, float distance = -1.0f);
 
         math::Mat4 GetView() const;
         math::Mat4 GetProjection(float aspect) const;
@@ -58,4 +59,3 @@ namespace editor
         float smoothing_ = 16.0f;
     };
 }
-

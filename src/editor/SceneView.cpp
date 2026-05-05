@@ -15,9 +15,10 @@ namespace editor
         out.viewportWidth = (size.x > 1.0f) ? size.x : 1.0f;
         out.viewportHeight = (size.y > 1.0f) ? size.y : 1.0f;
 
-        ImGui::TextUnformatted("Viewport (DX11 backbuffer)");
+        ImGui::TextUnformatted("Viewport");
         ImGui::InvisibleButton("scene_viewport", size);
         out.hovered = ImGui::IsItemHovered();
+        out.focused = ImGui::IsItemFocused() || ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
         if (out.hovered)
         {
@@ -42,4 +43,3 @@ namespace editor
         return out;
     }
 }
-

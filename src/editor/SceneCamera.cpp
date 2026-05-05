@@ -40,6 +40,21 @@ namespace editor
         position_ = position_ + (desiredPos - position_) * blend;
     }
 
+    void SceneCamera::FocusOn(const math::Vec3& point, float distance)
+    {
+        target_ = point;
+        if (distance > 0.0f)
+        {
+            distance_ = distance;
+        }
+
+        math::Vec3 forward{};
+        math::Vec3 right{};
+        math::Vec3 up{};
+        UpdateBasis(forward, right, up);
+        position_ = target_ - (forward * distance_);
+    }
+
     math::Mat4 SceneCamera::GetView() const
     {
         return math::LookAtLH(position_, target_, math::Vec3{0.0f, 1.0f, 0.0f});
@@ -81,4 +96,3 @@ namespace editor
         outUp = math::Normalize(math::Cross(outForward, outRight));
     }
 }
-

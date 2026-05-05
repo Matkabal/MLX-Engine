@@ -3,6 +3,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "scene/components/SceneObjectComponent.h"
 #include "scene/components/TransformComponent.h"
 #include "scene/components/NameComponent.h"
 
@@ -41,10 +42,48 @@ namespace editor
                     label = name->value + " (" + std::to_string(entity) + ")";
                 }
             }
+            if (const auto* object = sceneRef.Components().Get<scene::SceneObjectComponent>(entity))
+            {
+                switch (object->type)
+                {
+                case scene::SceneObjectType::Camera:
+                    label = "[Camera] " + label;
+                    break;
+                case scene::SceneObjectType::Light:
+                    label = "[Light] " + label;
+                    break;
+                case scene::SceneObjectType::Empty:
+                    label = "[Empty] " + label;
+                    break;
+                case scene::SceneObjectType::Mesh:
+                default:
+                    break;
+                }
+            }
             const bool opened = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<uintptr_t>(entity)), flags, "%s", label.c_str());
             if (ImGui::IsItemClicked())
             {
                 selectedEntity = entity;
+            }
+
+            if (ImGui::BeginDragDropSource())
+            {
+                ImGui::SetDragDropPayload("SCENE_ENTITY", &entity, sizeof(entity));
+                ImGui::TextUnformatted(label.c_str());
+                ImGui::EndDragDropSource();
+            }
+
+            if (ImGui::BeginDragDropTarget())
+            {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SCENE_ENTITY"))
+                {
+                    const ecs::Entity dragged = *static_cast<const ecs::Entity*>(payload->Data);
+                    if (dragged != entity)
+                    {
+                        sceneRef.ReparentObject(sceneRef.GetObjectId(dragged), sceneRef.GetObjectId(entity));
+                    }
+                }
+                ImGui::EndDragDropTarget();
             }
 
             if (opened)
@@ -105,6 +144,16 @@ namespace editor
                 for (const ecs::Entity root : roots)
                 {
                     DrawNodeRecursive(root, scene, childrenByParent, selectedEntity);
+                }
+
+                if (ImGui::BeginDragDropTarget())
+                {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SCENE_ENTITY"))
+                    {
+                        const ecs::Entity dragged = *static_cast<const ecs::Entity*>(payload->Data);
+                        scene.ReparentObject(scene.GetObjectId(dragged), scene::kInvalidSceneObjectId);
+                    }
+                    ImGui::EndDragDropTarget();
                 }
                 ImGui::TreePop();
             }

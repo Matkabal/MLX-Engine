@@ -13,6 +13,7 @@ namespace editor
         float ndcY = 0.0f;
         SceneCameraInput cameraInput{};
         bool hovered = false;
+        bool focused = false;
     };
 
     class SceneView
@@ -21,4 +22,3 @@ namespace editor
         SceneViewFrameData Draw();
     };
 }
-

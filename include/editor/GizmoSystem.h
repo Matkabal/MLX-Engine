@@ -2,6 +2,7 @@
 
 #include "ecs/Entity.h"
 #include "editor/SceneCamera.h"
+#include "math/vec2.h"
 #include "scene/Scene.h"
 
 namespace editor
@@ -18,9 +19,11 @@ namespace editor
         bool leftPressed = false;
         bool leftHeld = false;
         bool leftReleased = false;
+        math::Vec2 mouseDelta{};
         float ndcX = 0.0f;
         float ndcY = 0.0f;
         float aspect = 1.0f;
+        bool localSpace = false;
     };
 
     class GizmoSystem
@@ -58,6 +61,7 @@ namespace editor
         math::Vec3 dragStartPoint_{};
         math::Vec3 dragPlaneNormal_{};
         math::Vec3 initialPosition_{};
+        math::Vec3 initialRotation_{};
+        math::Vec3 initialScale_{1.0f, 1.0f, 1.0f};
     };
 }
-

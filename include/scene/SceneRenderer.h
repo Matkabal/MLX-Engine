@@ -1,10 +1,7 @@
 #pragma once
 
-namespace renderer
-{
-    class Dx11Context;
-    class Dx11Renderer;
-}
+#include "renderer/IRenderContext.h"
+#include "renderer/IRenderer.h"
 
 namespace scene
 {
@@ -13,6 +10,6 @@ namespace scene
     class SceneRenderer
     {
     public:
-        void Render(Scene& scene, renderer::Dx11Context& context, renderer::Dx11Renderer& renderer) const;
+        void Render(Scene& scene, renderer::IRenderContext& context, renderer::IRenderer& renderer) const;
     };
 }
