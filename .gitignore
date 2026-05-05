@@ -4,6 +4,9 @@ agents.md
 [Aa]GENTS.md
 
 # CMake
+build/
+build*/
+out/
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
@@ -11,6 +14,10 @@ compile_commands.json
 
 # Visual Studio
 .vs/
+Debug/
+Release/
+x64/
+Win32/
 *.sln.docstates
 *.VC.db
 *.VC.opendb
@@ -24,3 +31,5 @@ compile_commands.json
 *.lastbuildstate
 
 *.log
+log/
+logs/
