@@ -1,0 +1,495 @@
+#include "editor/core/EditorApplication.h"
+
+#include <commctrl.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <limits>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "assets/AssetRegistry.h"
+#include "camera/CameraComponent.h"
+#include "core/Window.h"
+#include "editor/ProjectBrowserWindow.h"
+#include "scene/components/CameraComponent.h"
+#include "scene/components/LightComponent.h"
+#include "scene/components/MeshRendererComponent.h"
+#include "scene/components/NameComponent.h"
+#include "scene/components/TransformComponent.h"
+
+namespace
+{
+    constexpr int kCatalogTreeId = 9101;
+    constexpr int kSceneTreeId = 9102;
+    constexpr int kBtnDeleteEntityId = 9201;
+    constexpr uint64_t kPayloadTypeNone = 0;
+    constexpr uint64_t kPayloadTypeAsset = 1;
+    constexpr uint64_t kPayloadTypeEntity = 2;
+
+    uint64_t EncodePayload(uint64_t type, uint32_t value)
+    {
+        return (type << 32ull) | static_cast<uint64_t>(value);
+    }
+
+    uint64_t PayloadType(LPARAM payload)
+    {
+        return (static_cast<uint64_t>(payload) >> 32ull) & 0xFFFFFFFFull;
+    }
+
+    uint32_t PayloadValue(LPARAM payload)
+    {
+        return static_cast<uint32_t>(static_cast<uint64_t>(payload) & 0xFFFFFFFFull);
+    }
+
+    std::wstring ToWide(const std::string& text)
+    {
+        if (text.empty())
+        {
+            return L"";
+        }
+        const int count = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
+        std::wstring out(static_cast<size_t>(count), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, out.data(), count);
+        if (!out.empty() && out.back() == L'\0')
+        {
+            out.pop_back();
+        }
+        return out;
+    }
+}
+
+namespace editor
+{
+    bool EditorApplication::OnInitialize()
+    {
+        instance_ = Instance();
+        viewport_.SetReservedPanelHeight(260);
+
+        if (!SelectProjectAndLoadScene())
+        {
+            return false;
+        }
+
+        INITCOMMONCONTROLSEX icc{};
+        icc.dwSize = sizeof(icc);
+        icc.dwICC = ICC_TREEVIEW_CLASSES | ICC_STANDARD_CLASSES;
+        InitCommonControlsEx(&icc);
+
+        core::WindowConfig config{};
+        config.title = L"MLX Editor";
+        config.width = viewport_.WindowWidth();
+        config.height = viewport_.WindowHeight();
+
+        if (!CreateMainWindow(config))
+        {
+            MessageBoxA(nullptr, "Failed to create Win32 window.", "MLX Editor Error", MB_ICONERROR | MB_OK);
+            return false;
+        }
+
+        viewport_.ResizeWindow(Width(), Height());
+        CreateBackButton();
+        CreateEditorPanels();
+
+        std::string rendererError;
+        if (!engineContext_.InitializeRenderer(MainWindow().GetHandle(), Width(), Height(), &rendererError))
+        {
+            MessageBoxA(nullptr, rendererError.c_str(), "Renderer Error", MB_ICONERROR | MB_OK);
+            return false;
+        }
+
+        if (!editorUi_.Initialize(MainWindow(), engineContext_.RenderContext()))
+        {
+            MessageBoxA(nullptr, "Failed to initialize editor UI.", "Editor Error", MB_ICONERROR | MB_OK);
+            return false;
+        }
+
+        LoadCatalogTree();
+        RefreshSceneTree();
+        ApplyViewportLayout();
+        return true;
+    }
+
+    void EditorApplication::OnFrame(float dtSeconds)
+    {
+        const float clearColor[4] = {0.08f, 0.09f, 0.12f, 1.0f};
+        if (!engineContext_.BeginFrame(clearColor))
+        {
+            return;
+        }
+
+        editorUi_.BeginFrame();
+        editorUi_.SetSelectedEntity(selection_.SelectedEntity());
+        editorUi_.Update(sceneManager_.MutableScene(), engineContext_.Assets(), dtSeconds);
+        selection_.SetSelectedEntity(sceneManager_.GetScene(), editorUi_.SelectedEntity());
+
+        const float aspect = (viewport_.ViewportHeight() > 0)
+            ? (static_cast<float>(Width()) / static_cast<float>(viewport_.ViewportHeight()))
+            : (16.0f / 9.0f);
+        engineContext_.Renderer().SetCameraMatrices(
+            editorUi_.Camera().GetView(),
+            editorUi_.Camera().GetProjection(aspect));
+        sceneRenderer_.Render(sceneManager_.MutableScene(), engineContext_.RenderContext(), engineContext_.Renderer());
+        editorUi_.EndFrame();
+        engineContext_.EndFrame();
+
+        std::string saveError;
+        sceneManager_.SaveScene(projectManager_.ActiveScenePath(), &saveError);
+    }
+
+    void EditorApplication::OnShutdown()
+    {
+        editorUi_.Shutdown();
+    }
+
+    void EditorApplication::OnWindowResized(uint32_t width, uint32_t height)
+    {
+        viewport_.ResizeWindow(width, height);
+        RepositionBackButton();
+        RepositionEditorPanels();
+        engineContext_.ResizeRenderer(width, height);
+        ApplyViewportLayout();
+    }
+
+    void EditorApplication::OnMouseMoved(int32_t x, int32_t y)
+    {
+        (void)x;
+        (void)y;
+    }
+
+    void EditorApplication::OnMouseButtonChanged(bool leftDown)
+    {
+        (void)leftDown;
+    }
+
+    void EditorApplication::OnMouseWheelDelta(float delta)
+    {
+        (void)delta;
+    }
+
+    void EditorApplication::OnReturnToProjectBrowser()
+    {
+        if (!SelectProjectAndLoadScene())
+        {
+            return;
+        }
+
+        std::string rendererError;
+        if (!engineContext_.InitializeRenderer(MainWindow().GetHandle(), Width(), Height(), &rendererError))
+        {
+            MessageBoxA(nullptr, rendererError.c_str(), "Renderer Error", MB_ICONERROR | MB_OK);
+            return;
+        }
+
+        editorUi_.Shutdown();
+        if (!editorUi_.Initialize(MainWindow(), engineContext_.RenderContext()))
+        {
+            MessageBoxA(nullptr, "Failed to reinitialize editor UI.", "Editor Error", MB_ICONERROR | MB_OK);
+            return;
+        }
+
+        LoadCatalogTree();
+        RefreshSceneTree();
+        ApplyViewportLayout();
+    }
+
+    void EditorApplication::OnWindowCommand(int id, int code)
+    {
+        if (code != BN_CLICKED)
+        {
+            return;
+        }
+
+        if (id == kBtnDeleteEntityId)
+        {
+            DeleteSelectedEntity();
+        }
+    }
+
+    void EditorApplication::OnWindowNotify(const NMHDR* hdr)
+    {
+        if (!hdr)
+        {
+            return;
+        }
+
+        LPARAM payload = 0;
+        if (hdr->code == TVN_SELCHANGEDW)
+        {
+            const auto* tvw = reinterpret_cast<const NMTREEVIEWW*>(hdr);
+            payload = tvw ? tvw->itemNew.lParam : 0;
+        }
+        else if (hdr->code == TVN_SELCHANGEDA)
+        {
+            const auto* tva = reinterpret_cast<const NMTREEVIEWA*>(hdr);
+            payload = tva ? tva->itemNew.lParam : 0;
+        }
+        else
+        {
+            return;
+        }
+
+        if (hdr->idFrom == kCatalogTreeId)
+        {
+            if (PayloadType(payload) == kPayloadTypeAsset)
+            {
+                const uint32_t index = PayloadValue(payload);
+                if (index < assetFileNames_.size())
+                {
+                    placementAsset_ = assetFileNames_[index];
+                }
+            }
+            return;
+        }
+
+        if (hdr->idFrom == kSceneTreeId)
+        {
+            if (PayloadType(payload) == kPayloadTypeEntity)
+            {
+                selection_.SetSelectedEntity(sceneManager_.GetScene(), static_cast<ecs::Entity>(PayloadValue(payload)));
+                editorUi_.SetSelectedEntity(selection_.SelectedEntity());
+            }
+            else
+            {
+                selection_.Clear();
+                editorUi_.SetSelectedEntity(ecs::kInvalidEntity);
+            }
+        }
+    }
+
+    bool EditorApplication::SelectProjectAndLoadScene()
+    {
+        std::string selectedProjectPath;
+        if (!editor::ProjectBrowserWindow::ShowModal(instance_, "projects", selectedProjectPath))
+        {
+            return false;
+        }
+
+        std::string projectError;
+        if (!projectManager_.OpenProject(selectedProjectPath, &projectError))
+        {
+            MessageBoxA(nullptr, projectError.c_str(), "Project Error", MB_ICONERROR | MB_OK);
+            return false;
+        }
+
+        std::string materialError;
+        if (!engineContext_.LoadMaterialLibrary("assets/materials/materials.json", &materialError))
+        {
+            MessageBoxA(nullptr, materialError.c_str(), "Material Error", MB_ICONERROR | MB_OK);
+            return false;
+        }
+
+        std::string sceneError;
+        if (!sceneManager_.LoadScene(projectManager_.ActiveScenePath(), &sceneError))
+        {
+            MessageBoxA(nullptr, sceneError.c_str(), "Scene Load Error", MB_ICONERROR | MB_OK);
+            return false;
+        }
+
+        std::string saveError;
+        sceneManager_.SaveScene(projectManager_.ActiveScenePath(), &saveError);
+        selection_.Clear();
+        editorUi_.SetSelectedEntity(ecs::kInvalidEntity);
+        return true;
+    }
+
+    void EditorApplication::CreateBackButton()
+    {
+        backButton_ = CreateWindowExW(
+            0, L"BUTTON", L"Trocar Projeto", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            0, 0, 140, 30, MainWindow().GetHandle(),
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(core::Window::kBackToStartCommandId)),
+            instance_, nullptr);
+        RepositionBackButton();
+    }
+
+    void EditorApplication::CreateEditorPanels()
+    {
+        catalogLabel_ = CreateWindowExW(0, L"STATIC", L"Catalog", WS_CHILD | WS_VISIBLE, 14, 0, 300, 20, MainWindow().GetHandle(), nullptr, instance_, nullptr);
+        catalogTree_ = CreateWindowExW(
+            WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"",
+            WS_CHILD | WS_VISIBLE | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS | WS_BORDER,
+            14, 0, 380, 190, MainWindow().GetHandle(),
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCatalogTreeId)), instance_, nullptr);
+
+        sceneLabel_ = CreateWindowExW(0, L"STATIC", L"Scene", WS_CHILD | WS_VISIBLE, 408, 0, 300, 20, MainWindow().GetHandle(), nullptr, instance_, nullptr);
+        sceneTree_ = CreateWindowExW(
+            WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"",
+            WS_CHILD | WS_VISIBLE | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS | WS_BORDER,
+            408, 0, 520, 190, MainWindow().GetHandle(),
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(kSceneTreeId)), instance_, nullptr);
+
+        btnDelete_ = CreateWindowExW(0, L"BUTTON", L"Delete", WS_CHILD | WS_VISIBLE, 0, 0, 80, 26,
+            MainWindow().GetHandle(), reinterpret_cast<HMENU>(static_cast<INT_PTR>(kBtnDeleteEntityId)), instance_, nullptr);
+
+        const HFONT uiFont = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+        SendMessageW(catalogLabel_, WM_SETFONT, reinterpret_cast<WPARAM>(uiFont), TRUE);
+        SendMessageW(sceneLabel_, WM_SETFONT, reinterpret_cast<WPARAM>(uiFont), TRUE);
+        SendMessageW(catalogTree_, WM_SETFONT, reinterpret_cast<WPARAM>(uiFont), TRUE);
+        SendMessageW(sceneTree_, WM_SETFONT, reinterpret_cast<WPARAM>(uiFont), TRUE);
+        SendMessageW(btnDelete_, WM_SETFONT, reinterpret_cast<WPARAM>(uiFont), TRUE);
+
+        TreeView_SetBkColor(catalogTree_, RGB(255, 255, 255));
+        TreeView_SetTextColor(catalogTree_, RGB(0, 0, 0));
+        TreeView_SetBkColor(sceneTree_, RGB(255, 255, 255));
+        TreeView_SetTextColor(sceneTree_, RGB(0, 0, 0));
+
+        RepositionEditorPanels();
+    }
+
+    void EditorApplication::RepositionBackButton()
+    {
+        if (backButton_)
+        {
+            MoveWindow(backButton_, static_cast<int>(Width()) - 154, 14, 140, 30, TRUE);
+        }
+    }
+
+    void EditorApplication::RepositionEditorPanels()
+    {
+        const int panelTop = static_cast<int>(viewport_.ViewportHeight()) + 8;
+        const int treeHeight = 260 - 72;
+        const int catalogWidth = static_cast<int>(Width() * 0.4f) - 20;
+        const int sceneWidth = static_cast<int>(Width()) - catalogWidth - 42;
+
+        MoveWindow(catalogLabel_, 14, panelTop, 240, 18, TRUE);
+        MoveWindow(catalogTree_, 14, panelTop + 18, catalogWidth, treeHeight, TRUE);
+        MoveWindow(sceneLabel_, 22 + catalogWidth, panelTop, 240, 18, TRUE);
+        MoveWindow(sceneTree_, 22 + catalogWidth, panelTop + 18, sceneWidth, treeHeight, TRUE);
+
+        const int btnY = panelTop + 22 + treeHeight;
+        MoveWindow(btnDelete_, 14, btnY, 80, 26, TRUE);
+    }
+
+    HTREEITEM EditorApplication::InsertTreeItem(HWND tree, HTREEITEM parent, const std::wstring& text, LPARAM payload, std::deque<std::wstring>& textPool)
+    {
+        textPool.push_back(text);
+        TVINSERTSTRUCTW item{};
+        item.hParent = parent;
+        item.hInsertAfter = TVI_LAST;
+        item.item.mask = TVIF_TEXT | TVIF_PARAM;
+        item.item.pszText = const_cast<wchar_t*>(textPool.back().c_str());
+        item.item.lParam = payload;
+        return reinterpret_cast<HTREEITEM>(SendMessageW(tree, TVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item)));
+    }
+
+    void EditorApplication::LoadCatalogTree()
+    {
+        assetFileNames_.clear();
+        catalogTextPool_.clear();
+        TreeView_DeleteAllItems(catalogTree_);
+        HTREEITEM rootItem = InsertTreeItem(catalogTree_, TVI_ROOT, L"Create", static_cast<LPARAM>(EncodePayload(kPayloadTypeNone, 0)), catalogTextPool_);
+        HTREEITEM assetsGroupItem = InsertTreeItem(catalogTree_, rootItem, L"Assets", static_cast<LPARAM>(EncodePayload(kPayloadTypeNone, 0)), catalogTextPool_);
+
+        assets::AssetRegistry registry;
+        std::string err;
+        registry.ScanGltf("assets/models", &err);
+        const auto paths = registry.GetAssetPaths();
+        for (const std::string& p : paths)
+        {
+            const std::string file = std::filesystem::path(p).filename().string();
+            const uint32_t idx = static_cast<uint32_t>(assetFileNames_.size());
+            assetFileNames_.push_back(file);
+            InsertTreeItem(catalogTree_, assetsGroupItem, ToWide(file), static_cast<LPARAM>(EncodePayload(kPayloadTypeAsset, idx)), catalogTextPool_);
+        }
+        TreeView_Expand(catalogTree_, rootItem, TVE_EXPAND);
+        TreeView_Expand(catalogTree_, assetsGroupItem, TVE_EXPAND);
+        if (!assetFileNames_.empty())
+        {
+            placementAsset_ = assetFileNames_[0];
+        }
+    }
+
+    void EditorApplication::RefreshSceneTree()
+    {
+        sceneTextPool_.clear();
+        TreeView_DeleteAllItems(sceneTree_);
+        selection_.Sync(sceneManager_.GetScene());
+
+        HTREEITEM rootItem = InsertTreeItem(sceneTree_, TVI_ROOT, L"Scene", static_cast<LPARAM>(EncodePayload(kPayloadTypeNone, 0)), sceneTextPool_);
+        HTREEITEM assetsItem = InsertTreeItem(sceneTree_, rootItem, L"Assets", static_cast<LPARAM>(EncodePayload(kPayloadTypeNone, 0)), sceneTextPool_);
+
+        const auto* trStorage = sceneManager_.GetScene().Components().TryGetStorage<scene::TransformComponent>();
+        if (trStorage)
+        {
+            std::unordered_map<ecs::Entity, std::vector<ecs::Entity>> childrenByParent;
+            std::vector<ecs::Entity> roots;
+            const auto& entities = trStorage->Entities();
+            const auto& transforms = trStorage->Components();
+            for (size_t i = 0; i < entities.size() && i < transforms.size(); ++i)
+            {
+                const ecs::Entity e = entities[i];
+                const ecs::Entity p = transforms[i].parent;
+                if (p == ecs::kInvalidEntity || !sceneManager_.GetScene().Entities().IsAlive(p))
+                {
+                    roots.push_back(e);
+                }
+                else
+                {
+                    childrenByParent[p].push_back(e);
+                }
+            }
+
+            const std::function<void(ecs::Entity, HTREEITEM)> addNode = [&](ecs::Entity entity, HTREEITEM parentItem)
+            {
+                std::string objectName = "Entity";
+                if (const auto* name = sceneManager_.GetScene().Components().Get<scene::NameComponent>(entity))
+                {
+                    if (!name->value.empty())
+                    {
+                        objectName = name->value;
+                    }
+                }
+
+                char buf[256];
+                sprintf_s(buf, "%s (E%u)", objectName.c_str(), static_cast<unsigned int>(entity));
+                const HTREEITEM thisItem = InsertTreeItem(
+                    sceneTree_,
+                    parentItem,
+                    ToWide(buf),
+                    static_cast<LPARAM>(EncodePayload(kPayloadTypeEntity, static_cast<uint32_t>(entity))),
+                    sceneTextPool_);
+
+                const auto childIt = childrenByParent.find(entity);
+                if (childIt != childrenByParent.end())
+                {
+                    for (const ecs::Entity child : childIt->second)
+                    {
+                        addNode(child, thisItem);
+                    }
+                }
+            };
+
+            for (const ecs::Entity root : roots)
+            {
+                addNode(root, assetsItem);
+            }
+        }
+
+        TreeView_Expand(sceneTree_, rootItem, TVE_EXPAND);
+        TreeView_Expand(sceneTree_, assetsItem, TVE_EXPAND);
+    }
+
+    void EditorApplication::DeleteSelectedEntity()
+    {
+        if (!sceneManager_.DestroySelectedEntity(selection_.SelectedEntity()))
+        {
+            return;
+        }
+
+        selection_.Clear();
+        editorUi_.SetSelectedEntity(ecs::kInvalidEntity);
+        std::string saveError;
+        sceneManager_.SaveScene(projectManager_.ActiveScenePath(), &saveError);
+        RefreshSceneTree();
+    }
+
+    void EditorApplication::ApplyViewportLayout()
+    {
+        engineContext_.SetViewport(0, 0, Width(), viewport_.ViewportHeight());
+        engineContext_.Renderer().OnResize(Width(), viewport_.ViewportHeight());
+    }
+}

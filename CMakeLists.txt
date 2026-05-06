@@ -7,7 +7,7 @@ enable_testing()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-function(dx11study_target_defaults target_name)
+function(mlx_target_defaults target_name)
     get_target_property(target_type ${target_name} TYPE)
     if (target_type STREQUAL "INTERFACE_LIBRARY")
         target_include_directories(${target_name} INTERFACE
@@ -35,10 +35,11 @@ function(dx11study_target_defaults target_name)
 
     if (MSVC AND NOT target_type STREQUAL "INTERFACE_LIBRARY")
         target_compile_options(${target_name} PRIVATE /W4 /permissive- /Zm300)
+        target_compile_options(${target_name} PRIVATE /FS)
     endif()
 endfunction()
 
-function(dx11study_copy_runtime_content target_name)
+function(mlx_copy_runtime_content target_name)
     add_custom_command(TARGET ${target_name} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/shaders"
@@ -57,43 +58,46 @@ add_library(third_party_imgui STATIC
     third_party/imgui/backends/imgui_impl_win32.cpp
     third_party/imgui/backends/imgui_impl_dx11.cpp
 )
-dx11study_target_defaults(third_party_imgui)
+mlx_target_defaults(third_party_imgui)
 target_link_libraries(third_party_imgui PUBLIC d3d11 d3dcompiler)
 
 add_library(third_party_imguizmo STATIC
     third_party/ImGuizmo/src/ImGuizmo.cpp
 )
-dx11study_target_defaults(third_party_imguizmo)
+mlx_target_defaults(third_party_imguizmo)
 target_link_libraries(third_party_imguizmo PUBLIC third_party_imgui)
 
-add_library(engine_math INTERFACE)
-dx11study_target_defaults(engine_math)
+add_library(mlx_math INTERFACE)
+mlx_target_defaults(mlx_math)
 
-add_library(engine_core STATIC
+add_library(mlx_core STATIC
+    engine/core/Application.cpp
+    engine/core/EngineContext.cpp
+    engine/core/ProjectManager.cpp
     src/core/Logger.cpp
     src/core/Window.cpp
     src/core/InputController.cpp
     src/core/CameraController.cpp
 )
-dx11study_target_defaults(engine_core)
-target_link_libraries(engine_core PUBLIC engine_math comctl32)
+mlx_target_defaults(mlx_core)
+target_link_libraries(mlx_core PUBLIC mlx_math comctl32)
 
-add_library(engine_input STATIC
+add_library(mlx_input STATIC
     src/input/InputSystem.cpp
 )
-dx11study_target_defaults(engine_input)
-target_link_libraries(engine_input PUBLIC engine_core engine_math)
+mlx_target_defaults(mlx_input)
+target_link_libraries(mlx_input PUBLIC mlx_core mlx_math)
 
-add_library(engine_reflection INTERFACE)
-dx11study_target_defaults(engine_reflection)
+add_library(mlx_reflection INTERFACE)
+mlx_target_defaults(mlx_reflection)
 
-add_library(engine_ecs STATIC
+add_library(mlx_ecs STATIC
     engine/ecs/World.cpp
 )
-dx11study_target_defaults(engine_ecs)
-target_link_libraries(engine_ecs PUBLIC engine_core engine_math)
+mlx_target_defaults(mlx_ecs)
+target_link_libraries(mlx_ecs PUBLIC mlx_core mlx_math)
 
-add_library(engine_assets STATIC
+add_library(mlx_assets STATIC
     src/assets/AssetManager.cpp
     src/assets/AssetCatalog.cpp
     src/assets/GltfLoader.cpp
@@ -101,10 +105,11 @@ add_library(engine_assets STATIC
     src/assets/AssetRegistry.cpp
     src/assets/SceneRepository.cpp
 )
-dx11study_target_defaults(engine_assets)
-target_link_libraries(engine_assets PUBLIC engine_core engine_math engine_reflection)
+mlx_target_defaults(mlx_assets)
+target_link_libraries(mlx_assets PUBLIC mlx_core mlx_math mlx_reflection)
 
-add_library(engine_scene STATIC
+add_library(mlx_scene STATIC
+    engine/scene/SceneManager.cpp
     src/ecs/EntityManager.cpp
     src/scene/Scene.cpp
     src/scene/SceneRenderer.cpp
@@ -113,19 +118,21 @@ add_library(engine_scene STATIC
     engine/scene/SceneAsset.cpp
     engine/scene/SceneAssetSerialization.cpp
 )
-dx11study_target_defaults(engine_scene)
-target_link_libraries(engine_scene PUBLIC engine_assets engine_core engine_math engine_reflection)
+mlx_target_defaults(mlx_scene)
+target_link_libraries(mlx_scene PUBLIC mlx_assets mlx_core mlx_math mlx_reflection)
 
-add_library(engine_renderer STATIC
+add_library(mlx_renderer_dx11 STATIC
     src/renderer/Dx11Context.cpp
     src/renderer/ShaderLibrary.cpp
     src/renderer/Dx11ShaderProgram.cpp
     src/renderer/Dx11Renderer.cpp
 )
-dx11study_target_defaults(engine_renderer)
-target_link_libraries(engine_renderer PUBLIC engine_assets engine_core engine_math engine_scene d3d11 dxgi dxguid d3dcompiler)
+mlx_target_defaults(mlx_renderer_dx11)
+target_link_libraries(mlx_renderer_dx11 PUBLIC mlx_assets mlx_core mlx_math mlx_scene d3d11 dxgi dxguid d3dcompiler)
 
-add_library(editor_support STATIC
+add_library(mlx_editor STATIC
+    editor/viewport/ViewportController.cpp
+    editor/core/EditorApplication.cpp
     src/editor/ProjectBrowserWindow.cpp
     src/editor/SceneHubWindow.cpp
     src/editor/AssetPickerWindow.cpp
@@ -139,39 +146,40 @@ add_library(editor_support STATIC
     src/editor/GizmoSystem.cpp
     src/editor/CameraGizmo.cpp
 )
-dx11study_target_defaults(editor_support)
-target_link_libraries(editor_support PUBLIC
-    engine_assets
-    engine_core
-    engine_input
-    engine_math
-    engine_renderer
-    engine_scene
+mlx_target_defaults(mlx_editor)
+target_link_libraries(mlx_editor PUBLIC
+    mlx_assets
+    mlx_core
+    mlx_input
+    mlx_math
+    mlx_renderer_dx11
+    mlx_scene
     third_party_imgui
     third_party_imguizmo
     comdlg32
     comctl32
 )
 
-add_executable(editor_app WIN32
+add_executable(mlx_launcher WIN32
     src/main.cpp
 )
-dx11study_target_defaults(editor_app)
-target_link_libraries(editor_app PRIVATE editor_support engine_assets engine_core engine_input engine_renderer engine_scene)
-dx11study_copy_runtime_content(editor_app)
+mlx_target_defaults(mlx_launcher)
+target_link_libraries(mlx_launcher PRIVATE mlx_editor mlx_assets mlx_core mlx_input mlx_renderer_dx11 mlx_scene)
+mlx_copy_runtime_content(mlx_launcher)
 
-add_executable(runtime_app WIN32
+add_executable(mlx_runtime WIN32
     runtime/main.cpp
+    runtime/RuntimeApplication.cpp
 )
-dx11study_target_defaults(runtime_app)
-target_link_libraries(runtime_app PRIVATE engine_assets engine_core engine_renderer engine_scene)
-dx11study_copy_runtime_content(runtime_app)
+mlx_target_defaults(mlx_runtime)
+target_link_libraries(mlx_runtime PRIVATE mlx_assets mlx_core mlx_renderer_dx11 mlx_scene)
+mlx_copy_runtime_content(mlx_runtime)
 
 add_executable(engine_tests
     tests/TestMain.cpp
     tests/ecs_world_tests.cpp
     tests/scene_asset_tests.cpp
 )
-dx11study_target_defaults(engine_tests)
-target_link_libraries(engine_tests PRIVATE engine_assets engine_core engine_ecs engine_math engine_reflection engine_scene)
+mlx_target_defaults(engine_tests)
+target_link_libraries(engine_tests PRIVATE mlx_assets mlx_core mlx_ecs mlx_math mlx_reflection mlx_scene)
 add_test(NAME engine_tests COMMAND engine_tests)
