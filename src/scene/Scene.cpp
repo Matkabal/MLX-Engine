@@ -200,7 +200,6 @@ namespace scene
 
     void Scene::Update()
     {
-        LOG_METHOD("Scene", "Update");
         transformSystem_.Update(components_);
     }
 

@@ -9,7 +9,6 @@ namespace scene
 {
     void TransformSystem::Update(ecs::ComponentSystem& components) const
     {
-        LOG_METHOD("TransformSystem", "Update");
         auto* storage = components.TryGetStorage<TransformComponent>();
         if (!storage)
         {

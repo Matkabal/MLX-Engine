@@ -63,7 +63,6 @@ namespace core
 
     bool Window::PumpMessages()
     {
-        LOG_METHOD("Window", "PumpMessages");
         MSG msg{};
         while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE))
         {
@@ -81,7 +80,6 @@ namespace core
 
     LRESULT CALLBACK Window::StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     {
-        LOG_METHOD("Window", "StaticWndProc");
         Window* self = reinterpret_cast<Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
 
         if (msg == WM_NCCREATE)
@@ -105,7 +103,6 @@ namespace core
 
     LRESULT Window::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
     {
-        LOG_METHOD("Window", "HandleMessage");
         switch (msg)
         {
         case WM_SIZE:

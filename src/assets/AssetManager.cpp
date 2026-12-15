@@ -5,13 +5,13 @@ namespace assets
 {
     std::shared_ptr<const LoadedGltfAsset> AssetManager::LoadGltf(const std::string& assetPath, std::string* outError)
     {
-        LOG_METHOD("AssetManager", "LoadGltf");
         const auto it = gltfCache_.find(assetPath);
         if (it != gltfCache_.end())
         {
             return it->second;
         }
 
+        LOG_METHOD("AssetManager", "LoadGltf");
         auto loaded = std::make_shared<LoadedGltfAsset>();
         loaded->sourcePath = assetPath;
 

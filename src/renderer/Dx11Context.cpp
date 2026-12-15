@@ -94,7 +94,6 @@ namespace renderer
 
     bool Dx11Context::BeginFrame(const float clearColor[4])
     {
-        LOG_METHOD("Dx11Context", "BeginFrame");
         if (!rtv_)
         {
             return false;
@@ -112,7 +111,6 @@ namespace renderer
 
     void Dx11Context::EndFrame()
     {
-        LOG_METHOD("Dx11Context", "EndFrame");
         if (swapChain_)
         {
             swapChain_->Present(1, 0);
