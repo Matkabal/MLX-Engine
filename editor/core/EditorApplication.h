@@ -45,6 +45,7 @@ namespace editor
         void LoadCatalogTree();
         void RefreshSceneTree();
         void DeleteSelectedEntity();
+        void SaveSceneIfChanged();
         HTREEITEM InsertTreeItem(HWND tree, HTREEITEM parent, const std::wstring& text, LPARAM payload, std::deque<std::wstring>& textPool);
 
     private:
@@ -59,6 +60,8 @@ namespace editor
         std::deque<std::wstring> catalogTextPool_{};
         std::deque<std::wstring> sceneTextPool_{};
         std::string placementAsset_{};
+        std::string lastSavedSceneJson_{};
+        float sceneSaveElapsed_ = 0.0f;
         HINSTANCE instance_ = nullptr;
         HWND backButton_ = nullptr;
         HWND catalogLabel_ = nullptr;

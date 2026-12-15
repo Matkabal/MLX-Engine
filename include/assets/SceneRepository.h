@@ -46,6 +46,7 @@ namespace assets
     public:
         static bool EnsureDefaultScene(const std::string& projectPath, std::string& outScenePath, std::string* outError = nullptr);
         static bool LoadScene(const std::string& scenePath, std::vector<SceneObjectSpec>& outObjects, std::string* outError = nullptr);
+        static std::string BuildSceneJson(const std::vector<SceneObjectSpec>& objects);
         static bool SaveScene(const std::string& scenePath, const std::vector<SceneObjectSpec>& objects, std::string* outError = nullptr);
     };
 }

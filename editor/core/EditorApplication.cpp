@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "assets/AssetRegistry.h"
+#include "assets/SceneRepository.h"
 #include "camera/CameraComponent.h"
 #include "core/Window.h"
 #include "editor/ProjectBrowserWindow.h"
@@ -29,6 +30,7 @@ namespace
     constexpr uint64_t kPayloadTypeNone = 0;
     constexpr uint64_t kPayloadTypeAsset = 1;
     constexpr uint64_t kPayloadTypeEntity = 2;
+    constexpr float kSceneSaveIntervalSeconds = 1.0f;
 
     uint64_t EncodePayload(uint64_t type, uint32_t value)
     {
@@ -136,12 +138,17 @@ namespace editor
         editorUi_.EndFrame();
         engineContext_.EndFrame();
 
-        std::string saveError;
-        sceneManager_.SaveScene(projectManager_.ActiveScenePath(), &saveError);
+        sceneSaveElapsed_ += dtSeconds;
+        if (sceneSaveElapsed_ >= kSceneSaveIntervalSeconds)
+        {
+            sceneSaveElapsed_ = 0.0f;
+            SaveSceneIfChanged();
+        }
     }
 
     void EditorApplication::OnShutdown()
     {
+        SaveSceneIfChanged();
         editorUi_.Shutdown();
     }
 
@@ -172,6 +179,7 @@ namespace editor
 
     void EditorApplication::OnReturnToProjectBrowser()
     {
+        SaveSceneIfChanged();
         if (!SelectProjectAndLoadScene())
         {
             return;
@@ -289,8 +297,9 @@ namespace editor
             return false;
         }
 
-        std::string saveError;
-        sceneManager_.SaveScene(projectManager_.ActiveScenePath(), &saveError);
+        lastSavedSceneJson_.clear();
+        sceneSaveElapsed_ = 0.0f;
+        SaveSceneIfChanged();
         selection_.Clear();
         editorUi_.SetSelectedEntity(ecs::kInvalidEntity);
         return true;
@@ -482,9 +491,24 @@ namespace editor
 
         selection_.Clear();
         editorUi_.SetSelectedEntity(ecs::kInvalidEntity);
-        std::string saveError;
-        sceneManager_.SaveScene(projectManager_.ActiveScenePath(), &saveError);
+        SaveSceneIfChanged();
         RefreshSceneTree();
+    }
+
+    void EditorApplication::SaveSceneIfChanged()
+    {
+        const std::string currentJson = assets::SceneRepository::BuildSceneJson(
+            sceneManager_.GetScene().ExportSceneObjects());
+        if (currentJson == lastSavedSceneJson_)
+        {
+            return;
+        }
+
+        std::string saveError;
+        if (sceneManager_.SaveScene(projectManager_.ActiveScenePath(), &saveError))
+        {
+            lastSavedSceneJson_ = std::move(currentJson);
+        }
     }
 
     void EditorApplication::ApplyViewportLayout()

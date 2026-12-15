@@ -209,9 +209,8 @@ namespace assets
         return true;
     }
 
-    bool SceneRepository::SaveScene(const std::string& scenePath, const std::vector<SceneObjectSpec>& objects, std::string* outError)
+    std::string SceneRepository::BuildSceneJson(const std::vector<SceneObjectSpec>& objects)
     {
-        LOG_METHOD("SceneRepository", "SaveScene");
         nlohmann::json j;
         j["version"] = 2;
         j["objects"] = nlohmann::json::array();
@@ -219,6 +218,13 @@ namespace assets
         {
             j["objects"].push_back(ObjectToJson(obj));
         }
+        return j.dump(2);
+    }
+
+    bool SceneRepository::SaveScene(const std::string& scenePath, const std::vector<SceneObjectSpec>& objects, std::string* outError)
+    {
+        LOG_METHOD("SceneRepository", "SaveScene");
+        const std::string jsonText = BuildSceneJson(objects);
 
         std::error_code ec;
         std::filesystem::create_directories(std::filesystem::path(scenePath).parent_path(), ec);
@@ -231,7 +237,7 @@ namespace assets
             }
             return false;
         }
-        out << j.dump(2);
+        out << jsonText;
         return true;
     }
 }
