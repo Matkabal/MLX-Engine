@@ -78,15 +78,28 @@ namespace engine::scene
         file >> root;
         outAsset = SceneAsset{};
         outAsset.name = root.value("name", "");
-        outAsset.guid = Guid::Generate();
+
+        Guid assetGuid{};
+        if (!Guid::TryParse(root.value("guid", std::string{}), assetGuid))
+        {
+            assetGuid = Guid::Generate();
+        }
+        outAsset.guid = assetGuid;
 
         if (root.contains("nodes") && root["nodes"].is_array())
         {
             for (const auto& nodeJson : root["nodes"])
             {
                 SceneNodeRecord node{};
-                node.guid = Guid::Generate();
-                node.parentGuid = Guid{};
+                if (!Guid::TryParse(nodeJson.value("guid", std::string{}), node.guid))
+                {
+                    node.guid = Guid::Generate();
+                }
+
+                Guid parsedParentGuid{};
+                Guid::TryParse(nodeJson.value("parentGuid", std::string{}), parsedParentGuid);
+                node.parentGuid = parsedParentGuid;
+
                 node.kind = static_cast<SceneNodeKind>(nodeJson.value("kind", 0));
                 node.name = nodeJson.value("name", "");
                 node.assetPath = nodeJson.value("assetPath", "");
