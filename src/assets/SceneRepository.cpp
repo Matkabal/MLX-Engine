@@ -192,19 +192,31 @@ namespace assets
             return false;
         }
 
-        if (j.contains("objects") && j["objects"].is_array())
+        try
         {
-            size_t index = 0;
-            for (const auto& item : j["objects"])
+            if (j.contains("objects") && j["objects"].is_array())
             {
-                SceneObjectSpec obj = JsonToObject(item, index);
-                ++index;
-                if (obj.type == scene::SceneObjectType::Mesh && obj.assetPath.empty())
+                size_t index = 0;
+                for (const auto& item : j["objects"])
                 {
-                    continue;
+                    SceneObjectSpec obj = JsonToObject(item, index);
+                    ++index;
+                    if (obj.type == scene::SceneObjectType::Mesh && obj.assetPath.empty())
+                    {
+                        continue;
+                    }
+                    outObjects.push_back(std::move(obj));
                 }
-                outObjects.push_back(std::move(obj));
             }
+        }
+        catch (const std::exception& ex)
+        {
+            outObjects.clear();
+            if (outError)
+            {
+                *outError = std::string("Invalid scene file: ") + ex.what();
+            }
+            return false;
         }
         return true;
     }

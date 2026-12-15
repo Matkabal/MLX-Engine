@@ -74,41 +74,64 @@ namespace engine::scene
             return false;
         }
 
-        nlohmann::json root{};
-        file >> root;
-        outAsset = SceneAsset{};
-        outAsset.name = root.value("name", "");
-
-        Guid assetGuid{};
-        if (!Guid::TryParse(root.value("guid", std::string{}), assetGuid))
+        try
         {
-            assetGuid = Guid::Generate();
-        }
-        outAsset.guid = assetGuid;
+            nlohmann::json root{};
+            file >> root;
+            outAsset = SceneAsset{};
+            outAsset.name = root.value("name", "");
 
-        if (root.contains("nodes") && root["nodes"].is_array())
-        {
-            for (const auto& nodeJson : root["nodes"])
+            Guid assetGuid{};
+            if (!Guid::TryParse(root.value("guid", std::string{}), assetGuid))
             {
-                SceneNodeRecord node{};
-                if (!Guid::TryParse(nodeJson.value("guid", std::string{}), node.guid))
-                {
-                    node.guid = Guid::Generate();
-                }
-
-                Guid parsedParentGuid{};
-                Guid::TryParse(nodeJson.value("parentGuid", std::string{}), parsedParentGuid);
-                node.parentGuid = parsedParentGuid;
-
-                node.kind = static_cast<SceneNodeKind>(nodeJson.value("kind", 0));
-                node.name = nodeJson.value("name", "");
-                node.assetPath = nodeJson.value("assetPath", "");
-                node.visible = nodeJson.value("visible", true);
-                FromJson(nodeJson["position"], node.localTransform.position);
-                FromJson(nodeJson["rotation"], node.localTransform.rotationRadians);
-                FromJson(nodeJson["scale"], node.localTransform.scale);
-                outAsset.nodes.push_back(std::move(node));
+                assetGuid = Guid::Generate();
             }
+            outAsset.guid = assetGuid;
+
+            if (root.contains("nodes") && root["nodes"].is_array())
+            {
+                for (const auto& nodeJson : root["nodes"])
+                {
+                    SceneNodeRecord node{};
+                    if (!Guid::TryParse(nodeJson.value("guid", std::string{}), node.guid))
+                    {
+                        node.guid = Guid::Generate();
+                    }
+
+                    Guid parsedParentGuid{};
+                    Guid::TryParse(nodeJson.value("parentGuid", std::string{}), parsedParentGuid);
+                    node.parentGuid = parsedParentGuid;
+
+                    node.kind = static_cast<SceneNodeKind>(nodeJson.value("kind", 0));
+                    node.name = nodeJson.value("name", "");
+                    node.assetPath = nodeJson.value("assetPath", "");
+                    node.visible = nodeJson.value("visible", true);
+                    // const operator[] on a missing key is undefined behavior in
+                    // Release builds (NDEBUG turns the internal assert into a
+                    // no-op), so guard each optional transform field.
+                    if (nodeJson.contains("position"))
+                    {
+                        FromJson(nodeJson["position"], node.localTransform.position);
+                    }
+                    if (nodeJson.contains("rotation"))
+                    {
+                        FromJson(nodeJson["rotation"], node.localTransform.rotationRadians);
+                    }
+                    if (nodeJson.contains("scale"))
+                    {
+                        FromJson(nodeJson["scale"], node.localTransform.scale);
+                    }
+                    outAsset.nodes.push_back(std::move(node));
+                }
+            }
+        }
+        catch (const std::exception& ex)
+        {
+            if (outError)
+            {
+                *outError = std::string("Invalid scene asset file: ") + ex.what();
+            }
+            return false;
         }
         return true;
     }

@@ -50,118 +50,134 @@ namespace assets
             return true;
         }
 
-        if (json.contains("defaultShaderId") && json["defaultShaderId"].is_string())
+        try
         {
-            defaultShaderId_ = json["defaultShaderId"].get<std::string>();
-        }
-
-        if (json.contains("shaders") && json["shaders"].is_array())
-        {
-            for (const auto& item : json["shaders"])
+            if (json.contains("defaultShaderId") && json["defaultShaderId"].is_string())
             {
-                if (!item.contains("id") || !item.contains("vs") || !item.contains("ps"))
-                {
-                    continue;
-                }
-
-                ShaderDefinition def{};
-                def.id = item["id"].get<std::string>();
-                def.vertexShaderPath = item["vs"].get<std::string>();
-                def.pixelShaderPath = item["ps"].get<std::string>();
-                shaders_[def.id] = def;
+                defaultShaderId_ = json["defaultShaderId"].get<std::string>();
             }
-        }
 
-        if (json.contains("assetBindings") && json["assetBindings"].is_array())
-        {
-            for (const auto& item : json["assetBindings"])
+            if (json.contains("shaders") && json["shaders"].is_array())
             {
-                if (!item.contains("asset") || !item.contains("shaderId"))
+                for (const auto& item : json["shaders"])
                 {
-                    continue;
-                }
-                const std::string assetName = item["asset"].get<std::string>();
-                const std::string shaderId = item["shaderId"].get<std::string>();
-                assetToShader_[assetName] = shaderId;
-
-                AssetRenderConfig cfg{};
-                cfg.shaderId = shaderId;
-
-                if (item.contains("objects") && item["objects"].is_array())
-                {
-                    for (const auto& obj : item["objects"])
+                    if (!item.contains("id") || !item.contains("vs") || !item.contains("ps"))
                     {
-                        ObjectSpawnConfig o{};
-                        if (obj.contains("position") && obj["position"].is_array() && obj["position"].size() >= 3)
-                        {
-                            o.transform.position.x = obj["position"][0].get<float>();
-                            o.transform.position.y = obj["position"][1].get<float>();
-                            o.transform.position.z = obj["position"][2].get<float>();
-                        }
-                        else if (obj.contains("offset") && obj["offset"].is_array() && obj["offset"].size() >= 3)
-                        {
-                            // Backward compatibility for older materials.json schema.
-                            o.transform.position.x = obj["offset"][0].get<float>();
-                            o.transform.position.y = obj["offset"][1].get<float>();
-                            o.transform.position.z = obj["offset"][2].get<float>();
-                        }
-
-                        if (obj.contains("rotation") && obj["rotation"].is_array() && obj["rotation"].size() >= 3)
-                        {
-                            o.transform.rotationRadians.x = obj["rotation"][0].get<float>();
-                            o.transform.rotationRadians.y = obj["rotation"][1].get<float>();
-                            o.transform.rotationRadians.z = obj["rotation"][2].get<float>();
-                        }
-                        else if (obj.contains("rotationDeg") && obj["rotationDeg"].is_array() && obj["rotationDeg"].size() >= 3)
-                        {
-                            o.transform.rotationRadians.x = obj["rotationDeg"][0].get<float>() * kDegToRad;
-                            o.transform.rotationRadians.y = obj["rotationDeg"][1].get<float>() * kDegToRad;
-                            o.transform.rotationRadians.z = obj["rotationDeg"][2].get<float>() * kDegToRad;
-                        }
-
-                        if (obj.contains("scale") && obj["scale"].is_array() && obj["scale"].size() >= 3)
-                        {
-                            o.transform.scale.x = obj["scale"][0].get<float>();
-                            o.transform.scale.y = obj["scale"][1].get<float>();
-                            o.transform.scale.z = obj["scale"][2].get<float>();
-                        }
-
-                        if (obj.contains("motion") && obj["motion"].is_object())
-                        {
-                            const auto& m = obj["motion"];
-                            o.motion.enabled = m.value("enabled", false);
-                            o.motion.amplitude = m.value("amplitude", 0.0f);
-                            o.motion.speed = m.value("speed", 1.0f);
-                        }
-
-                        if (obj.contains("physics") && obj["physics"].is_object())
-                        {
-                            const auto& p = obj["physics"];
-                            o.physics.enabled = p.value("enabled", false);
-                            o.physics.stiffness = p.value("stiffness", 10.0f);
-                            o.physics.damping = p.value("damping", 4.0f);
-                        }
-
-                        cfg.objects.push_back(o);
+                        continue;
                     }
-                }
 
-                if (cfg.objects.empty())
+                    ShaderDefinition def{};
+                    def.id = item["id"].get<std::string>();
+                    def.vertexShaderPath = item["vs"].get<std::string>();
+                    def.pixelShaderPath = item["ps"].get<std::string>();
+                    shaders_[def.id] = def;
+                }
+            }
+
+            if (json.contains("assetBindings") && json["assetBindings"].is_array())
+            {
+                for (const auto& item : json["assetBindings"])
                 {
-                    cfg.objects.push_back(ObjectSpawnConfig{});
-                }
+                    if (!item.contains("asset") || !item.contains("shaderId"))
+                    {
+                        continue;
+                    }
+                    const std::string assetName = item["asset"].get<std::string>();
+                    const std::string shaderId = item["shaderId"].get<std::string>();
+                    assetToShader_[assetName] = shaderId;
 
-                renderConfigByAsset_[assetName] = cfg;
+                    AssetRenderConfig cfg{};
+                    cfg.shaderId = shaderId;
+
+                    if (item.contains("objects") && item["objects"].is_array())
+                    {
+                        for (const auto& obj : item["objects"])
+                        {
+                            ObjectSpawnConfig o{};
+                            if (obj.contains("position") && obj["position"].is_array() && obj["position"].size() >= 3)
+                            {
+                                o.transform.position.x = obj["position"][0].get<float>();
+                                o.transform.position.y = obj["position"][1].get<float>();
+                                o.transform.position.z = obj["position"][2].get<float>();
+                            }
+                            else if (obj.contains("offset") && obj["offset"].is_array() && obj["offset"].size() >= 3)
+                            {
+                                // Backward compatibility for older materials.json schema.
+                                o.transform.position.x = obj["offset"][0].get<float>();
+                                o.transform.position.y = obj["offset"][1].get<float>();
+                                o.transform.position.z = obj["offset"][2].get<float>();
+                            }
+
+                            if (obj.contains("rotation") && obj["rotation"].is_array() && obj["rotation"].size() >= 3)
+                            {
+                                o.transform.rotationRadians.x = obj["rotation"][0].get<float>();
+                                o.transform.rotationRadians.y = obj["rotation"][1].get<float>();
+                                o.transform.rotationRadians.z = obj["rotation"][2].get<float>();
+                            }
+                            else if (obj.contains("rotationDeg") && obj["rotationDeg"].is_array() && obj["rotationDeg"].size() >= 3)
+                            {
+                                o.transform.rotationRadians.x = obj["rotationDeg"][0].get<float>() * kDegToRad;
+                                o.transform.rotationRadians.y = obj["rotationDeg"][1].get<float>() * kDegToRad;
+                                o.transform.rotationRadians.z = obj["rotationDeg"][2].get<float>() * kDegToRad;
+                            }
+
+                            if (obj.contains("scale") && obj["scale"].is_array() && obj["scale"].size() >= 3)
+                            {
+                                o.transform.scale.x = obj["scale"][0].get<float>();
+                                o.transform.scale.y = obj["scale"][1].get<float>();
+                                o.transform.scale.z = obj["scale"][2].get<float>();
+                            }
+
+                            if (obj.contains("motion") && obj["motion"].is_object())
+                            {
+                                const auto& m = obj["motion"];
+                                o.motion.enabled = m.value("enabled", false);
+                                o.motion.amplitude = m.value("amplitude", 0.0f);
+                                o.motion.speed = m.value("speed", 1.0f);
+                            }
+
+                            if (obj.contains("physics") && obj["physics"].is_object())
+                            {
+                                const auto& p = obj["physics"];
+                                o.physics.enabled = p.value("enabled", false);
+                                o.physics.stiffness = p.value("stiffness", 10.0f);
+                                o.physics.damping = p.value("damping", 4.0f);
+                            }
+
+                            cfg.objects.push_back(o);
+                        }
+                    }
+
+                    if (cfg.objects.empty())
+                    {
+                        cfg.objects.push_back(ObjectSpawnConfig{});
+                    }
+
+                    renderConfigByAsset_[assetName] = cfg;
+                }
+            }
+
+            if (shaders_.empty())
+            {
+                LoadDefault();
+            }
+            else if (shaders_.find(defaultShaderId_) == shaders_.end())
+            {
+                defaultShaderId_ = shaders_.begin()->first;
             }
         }
-
-        if (shaders_.empty())
+        catch (const std::exception& ex)
         {
+            shaders_.clear();
+            assetToShader_.clear();
+            renderConfigByAsset_.clear();
             LoadDefault();
-        }
-        else if (shaders_.find(defaultShaderId_) == shaders_.end())
-        {
-            defaultShaderId_ = shaders_.begin()->first;
+            LOG_ERROR("MaterialLibrary", "LoadFromFile", ex.what());
+            if (outError)
+            {
+                *outError = std::string("Invalid materials.json. Using defaults. Reason: ") + ex.what();
+            }
+            return true;
         }
 
         return true;
