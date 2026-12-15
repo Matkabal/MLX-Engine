@@ -60,6 +60,10 @@ add_library(third_party_imgui STATIC
 )
 mlx_target_defaults(third_party_imgui)
 target_link_libraries(third_party_imgui PUBLIC d3d11 d3dcompiler)
+if (MINGW)
+    # MinGW ignores the MSVC #pragma comment(lib, "dwmapi") in imgui_impl_win32.cpp.
+    target_link_libraries(third_party_imgui PUBLIC dwmapi)
+endif()
 
 add_library(third_party_imguizmo STATIC
     third_party/ImGuizmo/src/ImGuizmo.cpp
