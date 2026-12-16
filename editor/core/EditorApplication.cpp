@@ -15,12 +15,22 @@
 #include "assets/SceneRepository.h"
 #include "camera/CameraComponent.h"
 #include "core/Window.h"
+#include "editor/ImGuiSupport.h"
 #include "editor/ProjectBrowserWindow.h"
 #include "scene/components/CameraComponent.h"
 #include "scene/components/LightComponent.h"
 #include "scene/components/MeshRendererComponent.h"
 #include "scene/components/NameComponent.h"
 #include "scene/components/TransformComponent.h"
+
+#if DX11_WITH_IMGUI
+#include "imgui.h"
+#include "backends/imgui_impl_win32.h"
+// The backend header intentionally does not export this declaration (it is
+// wrapped in '#if 0' to avoid dragging <windows.h> into it); forward-declare
+// here as documented by imgui_impl_win32.h.
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
+#endif
 
 namespace
 {
@@ -108,6 +118,8 @@ namespace editor
             MessageBoxA(nullptr, "Failed to initialize editor UI.", "Editor Error", MB_ICONERROR | MB_OK);
             return false;
         }
+
+        InstallImGuiInputHook();
 
         LoadCatalogTree();
         RefreshSceneTree();
@@ -198,6 +210,8 @@ namespace editor
             MessageBoxA(nullptr, "Failed to reinitialize editor UI.", "Editor Error", MB_ICONERROR | MB_OK);
             return;
         }
+
+        InstallImGuiInputHook();
 
         LoadCatalogTree();
         RefreshSceneTree();
@@ -303,6 +317,65 @@ namespace editor
         selection_.Clear();
         editorUi_.SetSelectedEntity(ecs::kInvalidEntity);
         return true;
+    }
+
+    void EditorApplication::InstallImGuiInputHook()
+    {
+#if DX11_WITH_IMGUI
+        core::Window& window = MainWindow();
+        const HWND hwnd = window.GetHandle();
+        window.SetMessagePreHandler([this, hwnd](UINT msg, WPARAM wParam, LPARAM lParam) {
+            // ImGui::GetIO() requires a current context; between UI shutdown
+            // and re-initialization no context exists yet.
+            if (ImGui::GetCurrentContext() == nullptr)
+            {
+                return false;
+            }
+
+            // Feed every message to ImGui first so io state stays current.
+            ImGui_ImplWin32_WndProcHandler(hwnd, msg, wParam, lParam);
+            ImGuiIO& io = ImGui::GetIO();
+
+            // Consumption is derived from capture flags: the Win32 backend
+            // always returns 0 (its return value is not a consumed signal).
+            switch (msg)
+            {
+            case WM_MOUSEMOVE:
+            case WM_MOUSELEAVE:
+            case WM_LBUTTONDOWN:
+            case WM_LBUTTONUP:
+            case WM_LBUTTONDBLCLK:
+            case WM_RBUTTONDOWN:
+            case WM_RBUTTONUP:
+            case WM_RBUTTONDBLCLK:
+            case WM_MBUTTONDOWN:
+            case WM_MBUTTONUP:
+            case WM_MBUTTONDBLCLK:
+            case WM_XBUTTONDOWN:
+            case WM_XBUTTONUP:
+            case WM_XBUTTONDBLCLK:
+            case WM_MOUSEWHEEL:
+            case WM_MOUSEHWHEEL:
+                return io.WantCaptureMouse;
+            case WM_KEYDOWN:
+            case WM_KEYUP:
+            case WM_SYSKEYDOWN:
+            case WM_SYSKEYUP:
+            case WM_CHAR:
+            case WM_SYSCHAR:
+            case WM_DEADCHAR:
+            case WM_SYSDEADCHAR:
+            case WM_IME_STARTCOMPOSITION:
+            case WM_IME_ENDCOMPOSITION:
+            case WM_IME_COMPOSITION:
+                return io.WantTextInput;
+            default:
+                return false;
+            }
+        });
+#else
+        (void)this;
+#endif
     }
 
     void EditorApplication::CreateBackButton()

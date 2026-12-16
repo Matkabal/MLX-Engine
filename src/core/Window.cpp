@@ -103,6 +103,11 @@ namespace core
 
     LRESULT Window::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
     {
+        if (messagePreHandler_ && messagePreHandler_(msg, wParam, lParam))
+        {
+            return DefWindowProcW(hwnd_, msg, wParam, lParam);
+        }
+
         switch (msg)
         {
         case WM_SIZE:

@@ -2,6 +2,8 @@
 
 #include <windows.h>
 #include <cstdint>
+#include <functional>
+#include <utility>
 
 namespace core
 {
@@ -47,6 +49,14 @@ namespace core
         uint32_t GetWidth() const { return width_; }
         uint32_t GetHeight() const { return height_; }
 
+        // Generic pre-dispatch message hook. Invoked for every message before
+        // native handling; return true to mark the message as consumed, in
+        // which case native event forwarding is skipped and DefWindowProcW
+        // runs instead. Kept dependency-free (std::function) so the engine
+        // core never needs UI framework headers.
+        using MessagePreHandler = std::function<bool(UINT msg, WPARAM wParam, LPARAM lParam)>;
+        void SetMessagePreHandler(MessagePreHandler handler) { messagePreHandler_ = std::move(handler); }
+
     private:
         static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
         LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
@@ -56,5 +66,6 @@ namespace core
         WindowEvents* events_ = nullptr;
         uint32_t width_ = 0;
         uint32_t height_ = 0;
+        MessagePreHandler messagePreHandler_;
     };
 }

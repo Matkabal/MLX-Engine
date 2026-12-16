@@ -37,6 +37,7 @@ namespace editor
 
     private:
         bool SelectProjectAndLoadScene();
+        void InstallImGuiInputHook();
         void CreateBackButton();
         void CreateEditorPanels();
         void RepositionBackButton();
