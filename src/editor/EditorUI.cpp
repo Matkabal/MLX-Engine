@@ -251,6 +251,9 @@ namespace editor
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
 
+        // T4: Draw menu bar at the very top (ImGui main menu bar system).
+        DrawMenuBar();
+
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
         
         // T4: Draw toolbar in a dedicated window at the top of the viewport.

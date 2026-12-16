@@ -227,12 +227,11 @@ namespace editor
             }
         }
 
-        editorUi_.SetSelectedEntity(selection_.SelectedEntity());
-        editorUi_.Update(sceneManager_.MutableScene(), engineContext_.Assets(), dtSeconds);
+        // T4: Sync selection service from UI first (capture user clicks from Hierarchy).
         selection_.SetSelectedEntity(sceneManager_.GetScene(), editorUi_.SelectedEntity());
 
-        // Status bar reflects real runtime state (project, scene, selection,
-        // dirty state) derived from the current editor state each frame.
+        // T4: Compute status bar context with fresh selection BEFORE drawing.
+        // This ensures DrawStatusBar() inside editorUi_.Update() uses current state.
         {
             EditorCommandContext ctx;
             ctx.projectPath = projectManager_.ActiveProjectPath();
@@ -250,6 +249,10 @@ namespace editor
             }
             editorUi_.SetStatusBarState(ctx);
         }
+
+        // T4: Sync UI from selection service (service may have rejected invalid entity).
+        editorUi_.SetSelectedEntity(selection_.SelectedEntity());
+        editorUi_.Update(sceneManager_.MutableScene(), engineContext_.Assets(), dtSeconds);
 
         // Derive camera aspect from the Scene View dock node when available.
         float aspect = 16.0f / 9.0f;
