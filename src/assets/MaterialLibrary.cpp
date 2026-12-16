@@ -1,5 +1,6 @@
 #include "assets/MaterialLibrary.h"
 #include "core/Logger.h"
+#include "core/Paths.h"
 
 #include <cmath>
 #include <filesystem>
@@ -230,8 +231,10 @@ namespace assets
         LOG_METHOD("MaterialLibrary", "LoadDefault");
         ShaderDefinition def{};
         def.id = "default_color";
-        def.vertexShaderPath = "shaders/triangle_vs.hlsl";
-        def.pixelShaderPath = "shaders/triangle_ps.hlsl";
+        // Anchor shader paths on the executable so CWD=builds (run_editor.bat)
+        // still resolves the harness data directories at the project root.
+        def.vertexShaderPath = core::Paths::ResolveDataPath("shaders/triangle_vs.hlsl");
+        def.pixelShaderPath = core::Paths::ResolveDataPath("shaders/triangle_ps.hlsl");
         shaders_[def.id] = def;
         defaultShaderId_ = def.id;
         renderConfigByAsset_.clear();

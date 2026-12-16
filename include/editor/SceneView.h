@@ -2,6 +2,7 @@
 
 #include "editor/ImGuiSupport.h"
 #include "editor/SceneCamera.h"
+#include <d3d11.h>
 
 namespace editor
 {
@@ -19,6 +20,6 @@ namespace editor
     class SceneView
     {
     public:
-        SceneViewFrameData Draw();
+        SceneViewFrameData Draw(ID3D11ShaderResourceView* sceneTextureSRV);
     };
 }

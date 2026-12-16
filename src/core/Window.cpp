@@ -111,6 +111,14 @@ namespace core
         switch (msg)
         {
         case WM_SIZE:
+            // When the window is minimized, wParam is SIZE_MINIMIZED and
+            // lParam is 0. Do not propagate a 0x0 resize: the renderer would
+            // collapse the ImGui dock nodes and the viewport, and the frame
+            // loop would spin without a valid swap chain to block on.
+            if (wParam == SIZE_MINIMIZED)
+            {
+                return 0;
+            }
             width_ = static_cast<uint32_t>(LOWORD(lParam));
             height_ = static_cast<uint32_t>(HIWORD(lParam));
             if (events_)

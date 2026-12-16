@@ -4,6 +4,7 @@
 
 #include "core/Logger.h"
 #include "editor/ImGuiSupport.h"
+#include "renderer/Dx11Context.h"
 #include "scene/components/NameComponent.h"
 #include "scene/components/TransformComponent.h"
 
@@ -280,7 +281,17 @@ namespace editor
     void EditorUI::Update(scene::Scene& scene, assets::AssetManager& assetManager, float dtSeconds)
     {
         (void)assetManager;
-        const SceneViewFrameData viewData = sceneView_.Draw();
+        
+        // Get scene texture SRV from Dx11Context if available
+        ID3D11ShaderResourceView* sceneTextureSRV = nullptr;
+        if (context_ && context_->GetBackendType() == renderer::RenderBackendType::DirectX11)
+        {
+            // Dynamic cast to Dx11Context to access scene texture
+            auto* dx11Context = static_cast<renderer::Dx11Context*>(context_);
+            sceneTextureSRV = dx11Context->GetSceneTextureSRV();
+        }
+        
+        const SceneViewFrameData viewData = sceneView_.Draw(sceneTextureSRV);
         if (viewData.hovered)
         {
             camera_.Update(viewData.cameraInput, dtSeconds);

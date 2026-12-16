@@ -14,9 +14,12 @@
 #include "assets/AssetRegistry.h"
 #include "assets/SceneRepository.h"
 #include "camera/CameraComponent.h"
+#include "core/Logger.h"
+#include "core/Paths.h"
 #include "core/Window.h"
 #include "editor/ImGuiSupport.h"
 #include "editor/ProjectBrowserWindow.h"
+#include "renderer/Dx11Context.h"
 #include "scene/components/CameraComponent.h"
 #include "scene/components/LightComponent.h"
 #include "scene/components/MeshRendererComponent.h"
@@ -76,12 +79,27 @@ namespace
 
 namespace editor
 {
+    bool EditorApplication::Initialize(HINSTANCE hInstance, const std::string* projectPath)
+    {
+        if (projectPath)
+        {
+            initialProjectPath_ = *projectPath;
+        }
+        return core::Application::Initialize(hInstance);
+    }
+
     bool EditorApplication::OnInitialize()
     {
         instance_ = Instance();
+        // Build marker: grep "build marker" in log/engine.log to identify which
+        // exe is actually running. Stale desktop exes produced mixed, confusing
+        // logs; an absent marker means an older build is running.
+        LOG_INFO("EditorApplication", "OnInitialize", "build marker: 2026-12-16.v7 rebind-backbuffer");
+        LOG_DEBUG("EditorApplication", "OnInitialize", "start");
 
         if (!SelectProjectAndLoadScene())
         {
+            LOG_DEBUG("EditorApplication", "OnInitialize", "project selection aborted");
             return false;
         }
 
@@ -103,31 +121,84 @@ namespace editor
 
         viewport_.ResizeWindow(Width(), Height());
         CreateBackButton();
+        LOG_DEBUG("EditorApplication", "OnInitialize", "creating editor panels");
         CreateEditorPanels();
 
         std::string rendererError;
+        LOG_DEBUG("EditorApplication", "OnInitialize", "creating renderer");
         if (!engineContext_.InitializeRenderer(MainWindow().GetHandle(), Width(), Height(), &rendererError))
         {
             MessageBoxA(nullptr, rendererError.c_str(), "Renderer Error", MB_ICONERROR | MB_OK);
             return false;
         }
 
+        LOG_DEBUG("EditorApplication", "OnInitialize", "initializing editor UI");
         if (!editorUi_.Initialize(MainWindow(), engineContext_.RenderContext()))
         {
             MessageBoxA(nullptr, "Failed to initialize editor UI.", "Editor Error", MB_ICONERROR | MB_OK);
             return false;
         }
 
+        // Create offscreen scene render target for ImGui::Image display
+        if (engineContext_.RenderContext().GetBackendType() == renderer::RenderBackendType::DirectX11)
+        {
+            auto* dx11Context = static_cast<renderer::Dx11Context*>(&engineContext_.RenderContext());
+            dx11Context->CreateSceneRenderTarget(1280, 720);  // Initial size, will be resized in first frame
+            LOG_INFO("EditorApplication", "OnInitialize", "Scene render target created");
+        }
+
         InstallImGuiInputHook();
 
         LoadCatalogTree();
         RefreshSceneTree();
+        uiReady_ = true;
         ApplyViewportLayout();
+        LOG_DEBUG("EditorApplication", "OnInitialize", "initialization complete");
         return true;
     }
 
     void EditorApplication::OnFrame(float dtSeconds)
     {
+        if (frameCount_ < 5)
+        {
+            ++frameCount_;
+            LOG_DEBUG("EditorApplication", "OnFrame", "frame " + std::to_string(frameCount_));
+        }
+
+        // One-shot diagnostic: prove what the loop feeds to the renderer.
+        static bool sceneDiagLogged = false;
+        if (!sceneDiagLogged)
+        {
+            sceneDiagLogged = true;
+            const size_t renderCount = sceneManager_.MutableScene().BuildRenderList().size();
+            LOG_INFO(
+                "EditorApplication",
+                "OnFrame",
+                "diagnostic: renderList=" + std::to_string(renderCount));
+        }
+
+        // TEMPORARY T3 diagnostic: camera state and a sampled frame.
+        static bool cameraDiagLogged = false;
+        if (!cameraDiagLogged)
+        {
+            cameraDiagLogged = true;
+            const math::Vec3& camPos = editorUi_.Camera().GetPosition();
+            LOG_INFO(
+                "EditorApplication",
+                "OnFrame",
+                "diagnostic: camera pos=(" + std::to_string(camPos.x) + "," +
+                std::to_string(camPos.y) + "," + std::to_string(camPos.z) + ")");
+        }
+        if (frameCount_ == 2)
+        {
+            LOG_INFO(
+                "EditorApplication",
+                "OnFrame",
+                "diagnostic: frame2 cameraPos=(" + std::to_string(editorUi_.Camera().GetPosition().x) + "," +
+                std::to_string(editorUi_.Camera().GetPosition().y) + "," +
+                std::to_string(editorUi_.Camera().GetPosition().z) + ")");
+        }
+
         const float clearColor[4] = {0.08f, 0.09f, 0.12f, 1.0f};
         if (!engineContext_.BeginFrame(clearColor))
         {
@@ -140,16 +211,26 @@ namespace editor
         // every frame so the DX11 viewport always matches the Scene node.
         ApplyViewportLayout();
 
+        // Resize scene render target to match central node size
+        float nodeWidth = 0.0f;
+        float nodeHeight = 0.0f;
+        if (editorUi_.GetCentralNodeRect(nullptr, nullptr, &nodeWidth, &nodeHeight)
+            && nodeWidth > 1.0f && nodeHeight > 1.0f)
+        {
+            if (engineContext_.RenderContext().GetBackendType() == renderer::RenderBackendType::DirectX11)
+            {
+                auto* dx11Context = static_cast<renderer::Dx11Context*>(&engineContext_.RenderContext());
+                dx11Context->ResizeSceneRenderTarget(static_cast<uint32_t>(nodeWidth), static_cast<uint32_t>(nodeHeight));
+            }
+        }
+
         editorUi_.SetSelectedEntity(selection_.SelectedEntity());
         editorUi_.Update(sceneManager_.MutableScene(), engineContext_.Assets(), dtSeconds);
         selection_.SetSelectedEntity(sceneManager_.GetScene(), editorUi_.SelectedEntity());
 
         // Derive camera aspect from the Scene View dock node when available.
         float aspect = 16.0f / 9.0f;
-        float nodeWidth = 0.0f;
-        float nodeHeight = 0.0f;
-        if (editorUi_.GetCentralNodeRect(nullptr, nullptr, &nodeWidth, &nodeHeight)
-            && nodeHeight > 1.0f)
+        if (nodeHeight > 1.0f)
         {
             aspect = nodeWidth / nodeHeight;
         }
@@ -157,7 +238,22 @@ namespace editor
         engineContext_.Renderer().SetCameraMatrices(
             editorUi_.Camera().GetView(),
             editorUi_.Camera().GetProjection(aspect));
+        
+        // Render scene to offscreen render target, then let ImGui display it
+        if (engineContext_.RenderContext().GetBackendType() == renderer::RenderBackendType::DirectX11)
+        {
+            auto* dx11Context = static_cast<renderer::Dx11Context*>(&engineContext_.RenderContext());
+            dx11Context->BeginSceneRender(clearColor);
+        }
+        
         sceneRenderer_.Render(sceneManager_.MutableScene(), engineContext_.RenderContext(), engineContext_.Renderer());
+        
+        if (engineContext_.RenderContext().GetBackendType() == renderer::RenderBackendType::DirectX11)
+        {
+            auto* dx11Context = static_cast<renderer::Dx11Context*>(&engineContext_.RenderContext());
+            dx11Context->EndSceneRender();
+        }
+        
         editorUi_.EndFrame();
         engineContext_.EndFrame();
 
@@ -171,17 +267,31 @@ namespace editor
 
     void EditorApplication::OnShutdown()
     {
+        LOG_DEBUG("EditorApplication", "OnShutdown", "shutdown requested");
         SaveSceneIfChanged();
         editorUi_.Shutdown();
     }
 
     void EditorApplication::OnWindowResized(uint32_t width, uint32_t height)
     {
+        // A minimized or otherwise zero-sized window produces degenerate
+        // dock rects and an invalid swap chain. Keep the last valid layout.
+        if (width == 0 || height == 0)
+        {
+            return;
+        }
+
         viewport_.ResizeWindow(width, height);
         RepositionBackButton();
         RepositionEditorPanels();
         engineContext_.ResizeRenderer(width, height);
-        ApplyViewportLayout();
+        // WM_SIZE may arrive during window creation/show, before the renderer
+        // and editor UI exist (ApplyViewportLayout would dereference a null
+        // renderer). Skip the layout until initialization is complete.
+        if (uiReady_)
+        {
+            ApplyViewportLayout();
+        }
     }
 
     void EditorApplication::OnMouseMoved(int32_t x, int32_t y)
@@ -296,9 +406,20 @@ namespace editor
     bool EditorApplication::SelectProjectAndLoadScene()
     {
         std::string selectedProjectPath;
-        if (!editor::ProjectBrowserWindow::ShowModal(instance_, "projects", selectedProjectPath))
+        
+        // Use initial project path if provided (skip project browser)
+        if (!initialProjectPath_.empty())
         {
-            return false;
+            selectedProjectPath = initialProjectPath_;
+            LOG_INFO("EditorApplication", "SelectProjectAndLoadScene", "Using project from command line: " + selectedProjectPath);
+        }
+        else
+        {
+            // Show project browser modal
+            if (!editor::ProjectBrowserWindow::ShowModal(instance_, core::Paths::ResolveDataPath("projects"), selectedProjectPath))
+            {
+                return false;
+            }
         }
 
         std::string projectError;
@@ -309,7 +430,7 @@ namespace editor
         }
 
         std::string materialError;
-        if (!engineContext_.LoadMaterialLibrary("assets/materials/materials.json", &materialError))
+        if (!engineContext_.LoadMaterialLibrary(core::Paths::ResolveDataPath("assets/materials/materials.json"), &materialError))
         {
             MessageBoxA(nullptr, materialError.c_str(), "Material Error", MB_ICONERROR | MB_OK);
             return false;
@@ -434,12 +555,17 @@ namespace editor
 
         // T3: the ImGui dockspace hosts the Scene view; the native panels stay
         // hidden until T5 migrates them. They would otherwise occlude the
-        // bottom dock region.
+        // bottom dock region. The back button also overlaps the Hierarchy dock
+        // node; T4 introduces the menu/toolbar that replaces it.
         ShowWindow(catalogLabel_, SW_HIDE);
         ShowWindow(catalogTree_, SW_HIDE);
         ShowWindow(sceneLabel_, SW_HIDE);
         ShowWindow(sceneTree_, SW_HIDE);
         ShowWindow(btnDelete_, SW_HIDE);
+        if (backButton_)
+        {
+            ShowWindow(backButton_, SW_HIDE);
+        }
     }
 
     void EditorApplication::RepositionBackButton()
@@ -492,7 +618,7 @@ namespace editor
 
         assets::AssetRegistry registry;
         std::string err;
-        registry.ScanGltf("assets/models", &err);
+        registry.ScanGltf(core::Paths::ResolveDataPath("assets/models"), &err);
         const auto paths = registry.GetAssetPaths();
         for (const std::string& p : paths)
         {
@@ -619,11 +745,21 @@ namespace editor
 
         if (editorUi_.GetCentralNodeRect(&nodeX, &nodeY, &nodeWidth, &nodeHeight))
         {
-            engineContext_.SetViewport(
-                static_cast<uint32_t>(nodeX),
-                static_cast<uint32_t>(nodeY),
-                static_cast<uint32_t>(nodeWidth),
-                static_cast<uint32_t>(nodeHeight));
+            // When the window is minimized the dock layout collapses and the
+            // central node rect becomes degenerate (e.g. 6x15). Applying that
+            // would shrink the DX11 viewport to nothing and leave the swap
+            // chain unable to block on Present. Keep the last valid viewport
+            // instead; a healthy rect will be applied on the next resize.
+            const uint32_t nodeW = static_cast<uint32_t>(nodeWidth);
+            const uint32_t nodeH = static_cast<uint32_t>(nodeHeight);
+            if (nodeW >= 64 && nodeH >= 64)
+            {
+                engineContext_.SetViewport(
+                    static_cast<uint32_t>(nodeX),
+                    static_cast<uint32_t>(nodeY),
+                    nodeW,
+                    nodeH);
+            }
         }
         else
         {

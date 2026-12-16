@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "core/Logger.h"
+#include "core/Paths.h"
 #include "stb_image.h"
 
 namespace renderer
@@ -15,6 +16,26 @@ namespace renderer
         std::string BuildMeshKey(const std::string& assetPath, int meshIndex, int primitiveIndex)
         {
             return assetPath + "|m" + std::to_string(meshIndex) + "|p" + std::to_string(primitiveIndex);
+        }
+
+        // Scene assets are authored relative to assets/models/ (the default
+        // scene stores "triangle.gltf"), but absolute or already-prefixed
+        // paths must resolve as-is. Relative results are anchored on the
+        // executable so run_editor.bat (CWD=builds) reaches the harness
+        // data directories at the project root.
+        std::filesystem::path ResolveModelPath(const std::string& assetPath)
+        {
+            const std::filesystem::path p(assetPath);
+            if (p.is_absolute())
+            {
+                return p;
+            }
+            if (p.native().find(L"assets" + std::filesystem::path::preferred_separator) == 0
+                || p.native().find(L"assets/") == 0)
+            {
+                return p;
+            }
+            return core::Paths::ResolveDataPath("assets/models/" + assetPath);
         }
     } // namespace
 
@@ -34,6 +55,7 @@ namespace renderer
         assetManager_ = &assetManager;
         materials_ = &materials;
         renderObjectCache_.clear();
+        assetErrorLog_.clear();
 
         auto* device = dxContext.GetDevice();
         if (!device)
@@ -105,6 +127,59 @@ namespace renderer
         const math::Mat4 view = viewMatrix_;
         const math::Mat4 projection = projectionMatrix_;
 
+        if (!diagnosticLogged_)
+        {
+            diagnosticLogged_ = true;
+            LOG_INFO(
+                "Dx11Renderer",
+                "RenderFrame",
+                "diagnostic: viewport=(" + std::to_string(dxContext.GetViewportX()) + "," +
+                std::to_string(dxContext.GetViewportY()) + "," +
+                std::to_string(dxContext.GetViewportWidth()) + "x" +
+                std::to_string(dxContext.GetViewportHeight()) + ") renderList=" +
+                std::to_string(renderList.size()) + " axisIndexCount=" + std::to_string(axisIndexCount_));
+        }
+
+        // TEMPORARY T3 diagnostic: view/projection matrices + mesh world/mvp at frame 1.
+        if (!mvpDiagLogged_)
+        {
+            mvpDiagLogged_ = true;
+            const char* tag = "view";
+            for (int i = 0; i < 16; ++i)
+            {
+                LOG_INFO(
+                    "Dx11Renderer",
+                    "RenderFrame",
+                    std::string(tag) + "[" + std::to_string(i) + "]=" + std::to_string(view.m[i]));
+            }
+            for (int i = 0; i < 16; ++i)
+            {
+                LOG_INFO(
+                    "Dx11Renderer",
+                    "RenderFrame",
+                    std::string("proj") + "[" + std::to_string(i) + "]=" + std::to_string(projection.m[i]));
+            }
+            if (!renderList.empty())
+            {
+                const math::Mat4 itemWorld = renderList[0].world;
+                const math::Mat4 itemMvp = math::Multiply(math::Multiply(itemWorld, view), projection);
+                for (int i = 0; i < 16; ++i)
+                {
+                    LOG_INFO(
+                        "Dx11Renderer",
+                        "RenderFrame",
+                        std::string("world0") + "[" + std::to_string(i) + "]=" + std::to_string(itemWorld.m[i]));
+                }
+                for (int i = 0; i < 16; ++i)
+                {
+                    LOG_INFO(
+                        "Dx11Renderer",
+                        "RenderFrame",
+                        std::string("mvp0") + "[" + std::to_string(i) + "]=" + std::to_string(itemMvp.m[i]));
+                }
+            }
+        }
+
         if (axisShader_ && axisVertexBuffer_ && axisIndexBuffer_ && axisIndexCount_ > 0)
         {
             deviceContext->IASetInputLayout(axisShader_->GetInputLayout());
@@ -157,12 +232,19 @@ namespace renderer
                 continue;
             }
 
-            const std::string fullPath = (std::filesystem::path("assets/models") / item.assetPath).string();
+            const std::string fullPath = ResolveModelPath(item.assetPath).string();
             std::string loadError;
             const auto asset = assetManager_->LoadGltf(fullPath, &loadError);
             if (!asset)
             {
-                LOG_ERROR("Dx11Renderer", "RenderFrame", loadError);
+                // The same missing asset fails every frame; log once per key.
+                const std::string errorKey = "asset:" + item.assetPath;
+                auto& errorLog = assetErrorLog_;
+                if (errorLog.find(errorKey) == errorLog.end())
+                {
+                    errorLog.insert(errorKey);
+                    LOG_ERROR("Dx11Renderer", "RenderFrame", loadError);
+                }
                 continue;
             }
 
@@ -247,6 +329,15 @@ namespace renderer
                     deviceContext->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
                     deviceContext->IASetIndexBuffer(obj.mesh.ib.handle.Get(), DXGI_FORMAT_R32_UINT, 0);
                     deviceContext->DrawIndexed(obj.mesh.indexCount, 0, 0);
+                    if (!drawExecutedLogged_)
+                    {
+                        drawExecutedLogged_ = true;
+                        LOG_INFO(
+                            "Dx11Renderer",
+                            "RenderFrame",
+                            "diagnostic: mesh draw executed key=" + key +
+                            " indexCount=" + std::to_string(obj.mesh.indexCount));
+                    }
                 }
             }
         }
@@ -411,7 +502,7 @@ namespace renderer
             return false;
         }
 
-        const std::string fullPath = (std::filesystem::path("assets/models") / assetFileName).string();
+        const std::string fullPath = ResolveModelPath(assetFileName).string();
         std::string loadError;
         const auto asset = assetManager_->LoadGltf(fullPath, &loadError);
         if (!asset)

@@ -2,16 +2,16 @@
 
 #if DX11_WITH_IMGUI
 #include "imgui.h"
+#include "backends/imgui_impl_dx11.h"
 #endif
 
 namespace editor
 {
-    SceneViewFrameData SceneView::Draw()
+    SceneViewFrameData SceneView::Draw(ID3D11ShaderResourceView* sceneTextureSRV)
     {
         SceneViewFrameData out{};
 #if DX11_WITH_IMGUI
-        // Transparent Scene window: the DX11 back buffer renders through it.
-        ImGui::SetNextWindowBgAlpha(0.0f);
+        // Scene window displays the offscreen render target via ImGui::Image
         ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoScrollbar
             | ImGuiWindowFlags_NoScrollWithMouse
             | ImGuiWindowFlags_NoCollapse;
@@ -22,7 +22,17 @@ namespace editor
         out.viewportWidth = (size.x > 1.0f) ? size.x : 1.0f;
         out.viewportHeight = (size.y > 1.0f) ? size.y : 1.0f;
 
-        ImGui::InvisibleButton("scene_viewport", size);
+        // Display the offscreen scene texture if available
+        if (sceneTextureSRV)
+        {
+            ImGui::Image(sceneTextureSRV, size, ImVec2(0, 0), ImVec2(1, 1), ImVec4(1, 1, 1, 1), ImVec4(1, 1, 1, 1));
+        }
+        else
+        {
+            // Fallback: invisible button if texture not yet created
+            ImGui::InvisibleButton("scene_viewport", size);
+        }
+
         out.hovered = ImGui::IsItemHovered();
         out.focused = ImGui::IsItemFocused() || ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 

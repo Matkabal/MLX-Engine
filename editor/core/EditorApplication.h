@@ -23,6 +23,9 @@ namespace editor
     public:
         ~EditorApplication() override = default;
 
+        // Initialize with optional project path to skip project browser
+        bool Initialize(HINSTANCE hInstance, const std::string* projectPath = nullptr);
+
     protected:
         bool OnInitialize() override;
         void OnFrame(float dtSeconds) override;
@@ -63,6 +66,11 @@ namespace editor
         std::string placementAsset_{};
         std::string lastSavedSceneJson_{};
         float sceneSaveElapsed_ = 0.0f;
+        int frameCount_ = 0;
+        // True once the renderer and editor UI are initialized. WM_SIZE can be
+        // delivered synchronously during window creation/show, before those
+        // exist, so viewport layout must not run until this is set.
+        bool uiReady_ = false;
         HINSTANCE instance_ = nullptr;
         HWND backButton_ = nullptr;
         HWND catalogLabel_ = nullptr;
@@ -70,5 +78,6 @@ namespace editor
         HWND catalogTree_ = nullptr;
         HWND sceneTree_ = nullptr;
         HWND btnDelete_ = nullptr;
+        std::string initialProjectPath_;  // Optional: skip project browser if set
     };
 }

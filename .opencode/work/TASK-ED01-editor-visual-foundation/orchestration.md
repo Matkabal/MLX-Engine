@@ -1,0 +1,26 @@
+# Orchestration — ED-01
+
+Mode: manual standalone. Single worker = this session; no child agents, no model overrides,
+no external implementers (user constraint). Human-readable projection; per-task contract
+files + handoffs are the working records.
+
+## Task status
+
+| Task | Title | Status | Handoff |
+|------|-------|--------|---------|
+| ED-01-T1 | ImGui docking upgrade (5dbebdb) + CMake + build proof | COMPLETED (2026-12-15) | handoffs/ED-01-T1.md |
+| ED-01-T2 | Win32 -> ImGui input wiring (engine-safe hook) | COMPLETED (2026-12-15) | handoffs/ED-01-T2.md |
+| ED-01-T3 | Dark theme + DockingEnable + main dockspace (Scene center) | IN_PROGRESS | handoffs/ED-01-T3.md |
+| ED-01-T4 | Menu bar / toolbar / status bar / notifications | NOT_STARTED | handoffs/ED-01-T4.md |
+| ED-01-T5 | Dockable panels Project/Hierarchy/Inspector/Console (+ Logger sink) | NOT_STARTED | handoffs/ED-01-T5.md |
+| ED-01-T6 | Layout persistence (config path) + Reset Layout + recovery | NOT_STARTED | handoffs/ED-01-T6.md |
+| ED-01-T7 | Verification (native tests, MinGW build, Wine smoke) + final report | NOT_STARTED | handoffs/ED-01-T7.md |
+
+## Rules
+- One task in progress at a time; handoff created BEFORE substantial work of a task and
+  persisted with evidence-linked findings before moving to the next task.
+- Every milestone: MinGW Release build of all targets must pass.
+- No commits/pushes without explicit user approval; show diff first.
+- Graphical criteria are never claimed without a real graphical environment; recorded as
+  pending gate (no X server currently; Wine does not prove Win32/DX11 UI).
+- Honest criterion states in the final report; fabricated evidence is forbidden.

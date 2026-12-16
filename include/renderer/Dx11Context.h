@@ -26,11 +26,27 @@ namespace renderer
 
         ID3D11Device* GetDevice() const { return device_.Get(); }
         ID3D11DeviceContext* GetDeviceContext() const { return deviceContext_.Get(); }
+        ID3D11RenderTargetView* GetRenderTargetView() const { return sceneRenderTargetView_.Get(); }
+        ID3D11ShaderResourceView* GetSceneTextureSRV() const { return sceneTextureSRV_.Get(); }
+        uint32_t GetSceneTextureWidth() const { return sceneTextureWidth_; }
+        uint32_t GetSceneTextureHeight() const { return sceneTextureHeight_; }
+        uint32_t GetViewportX() const { return viewportX_; }
+        uint32_t GetViewportY() const { return viewportY_; }
+        uint32_t GetViewportWidth() const { return viewportWidth_; }
+        uint32_t GetViewportHeight() const { return viewportHeight_; }
+
+        // Scene render target management for ImGui::Image display
+        bool CreateSceneRenderTarget(uint32_t width, uint32_t height);
+        void ResizeSceneRenderTarget(uint32_t width, uint32_t height);
+        void BeginSceneRender(const float clearColor[4]);
+        void EndSceneRender();
 
     private:
         void CreateBackBufferView();
         void CreateDepthStencilResources();
         void UpdateViewport();
+        void CreateSceneResources(uint32_t width, uint32_t height);
+        void DestroySceneResources();
         static void ThrowIfFailed(HRESULT hr, const char* message);
 
     private:
@@ -48,5 +64,14 @@ namespace renderer
         Microsoft::WRL::ComPtr<ID3D11Texture2D> depthTexture_;
         Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv_;
         D3D11_VIEWPORT viewport_{};
+
+        // Offscreen scene render target
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> sceneTexture_;
+        Microsoft::WRL::ComPtr<ID3D11RenderTargetView> sceneRenderTargetView_;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> sceneTextureSRV_;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> sceneDepthStencil_;
+        Microsoft::WRL::ComPtr<ID3D11DepthStencilView> sceneDepthStencilView_;
+        uint32_t sceneTextureWidth_ = 0;
+        uint32_t sceneTextureHeight_ = 0;
     };
 }

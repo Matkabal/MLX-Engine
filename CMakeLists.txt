@@ -79,6 +79,7 @@ add_library(mlx_core STATIC
     engine/core/EngineContext.cpp
     engine/core/ProjectManager.cpp
     src/core/Logger.cpp
+    src/core/Paths.cpp
     src/core/Window.cpp
     src/core/InputController.cpp
     src/core/CameraController.cpp

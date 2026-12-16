@@ -1,6 +1,17 @@
 #include "renderer/Dx11Context.h"
 #include "core/Logger.h"
 
+namespace
+{
+    std::string FormatViewport(const D3D11_VIEWPORT& vp)
+    {
+        return "(" + std::to_string(static_cast<int>(vp.TopLeftX)) + "," +
+               std::to_string(static_cast<int>(vp.TopLeftY)) + "," +
+               std::to_string(static_cast<int>(vp.Width)) + "x" +
+               std::to_string(static_cast<int>(vp.Height)) + ")";
+    }
+}
+
 namespace renderer
 {
     bool Dx11Context::Initialize(HWND hwnd, uint32_t width, uint32_t height)
@@ -91,6 +102,17 @@ namespace renderer
         viewportHeight_ = height;
         UpdateViewport();
 
+        // One-shot diagnostic: the scalar getters are always fresh and hid the
+        // stale viewport_ struct bug; pin the struct actually applied on the
+        // first editor call so log forensics can verify it per build.
+        static bool firstApplyLogged = false;
+        if (!firstApplyLogged)
+        {
+            firstApplyLogged = true;
+            LOG_INFO("Dx11Context", "SetViewport",
+                "diagnostic: first applied viewport struct=" + FormatViewport(viewport_));
+        }
+
         // Apply immediately: the render target is already bound by BeginFrame,
         // so callers mid-frame get the new viewport in the current frame
         // instead of waiting for the next BeginFrame. Cheap: RSSetViewports is
@@ -166,13 +188,26 @@ namespace renderer
 
     void Dx11Context::UpdateViewport()
     {
-        LOG_METHOD("Dx11Context", "UpdateViewport");
+        // Always refresh the struct from the scalar members. The throttle below
+        // gates ONLY the log line: it previously sat before this update, leaving
+        // viewport_ at its zero-initialised value for the first ~100 calls, so
+        // RSSetViewports received a zero-sized viewport and nothing rasterised
+        // into the Scene view (ImGui panels stayed visible because the DX11
+        // backend sets its own full-window viewport for UI drawing).
         viewport_.TopLeftX = static_cast<float>(viewportX_);
         viewport_.TopLeftY = static_cast<float>(viewportY_);
         viewport_.Width = static_cast<float>(viewportWidth_);
         viewport_.Height = static_cast<float>(viewportHeight_);
         viewport_.MinDepth = 0.0f;
         viewport_.MaxDepth = 1.0f;
+
+        // Throttle log: only log every 100th call to reduce spam
+        static int updateCount = 0;
+        if (++updateCount % 100 != 0) return;
+
+        LOG_INFO("Dx11Context", "UpdateViewport",
+            "called #" + std::to_string(updateCount) +
+            " viewport=" + FormatViewport(viewport_));
     }
 
     void Dx11Context::ThrowIfFailed(HRESULT hr, const char* message)
@@ -183,5 +218,146 @@ namespace renderer
             MessageBoxA(nullptr, message, "DX11 Context Error", MB_ICONERROR | MB_OK);
             ExitProcess(static_cast<UINT>(hr));
         }
+    }
+
+    bool Dx11Context::CreateSceneRenderTarget(uint32_t width, uint32_t height)
+    {
+        if (!device_ || width == 0 || height == 0)
+        {
+            return false;
+        }
+
+        LOG_METHOD("Dx11Context", "CreateSceneRenderTarget");
+        LOG_INFO("Dx11Context", "CreateSceneRenderTarget",
+            "Creating offscreen render target: " + std::to_string(width) + "x" + std::to_string(height));
+
+        DestroySceneResources();
+        CreateSceneResources(width, height);
+        return true;
+    }
+
+    void Dx11Context::ResizeSceneRenderTarget(uint32_t width, uint32_t height)
+    {
+        if (!device_ || width == 0 || height == 0)
+        {
+            return;
+        }
+
+        if (width == sceneTextureWidth_ && height == sceneTextureHeight_)
+        {
+            return;  // No change needed
+        }
+
+        LOG_METHOD("Dx11Context", "ResizeSceneRenderTarget");
+        LOG_INFO("Dx11Context", "ResizeSceneRenderTarget",
+            "Resizing from " + std::to_string(sceneTextureWidth_) + "x" + std::to_string(sceneTextureHeight_) +
+            " to " + std::to_string(width) + "x" + std::to_string(height));
+
+        // Unbind any current usage
+        deviceContext_->OMSetRenderTargets(0, nullptr, nullptr);
+        DestroySceneResources();
+        CreateSceneResources(width, height);
+    }
+
+    void Dx11Context::BeginSceneRender(const float clearColor[4])
+    {
+        if (!sceneRenderTargetView_ || !sceneDepthStencilView_)
+        {
+            LOG_ERROR("Dx11Context", "BeginSceneRender", "Scene render target not created");
+            return;
+        }
+
+        // Bind the offscreen render target and depth stencil
+        deviceContext_->OMSetRenderTargets(1, sceneRenderTargetView_.GetAddressOf(), sceneDepthStencilView_.Get());
+        
+        // Clear to the specified color
+        deviceContext_->ClearRenderTargetView(sceneRenderTargetView_.Get(), clearColor);
+        deviceContext_->ClearDepthStencilView(sceneDepthStencilView_.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+
+        // Set viewport to full scene texture size
+        D3D11_VIEWPORT vp{};
+        vp.TopLeftX = 0.0f;
+        vp.TopLeftY = 0.0f;
+        vp.Width = static_cast<float>(sceneTextureWidth_);
+        vp.Height = static_cast<float>(sceneTextureHeight_);
+        vp.MinDepth = 0.0f;
+        vp.MaxDepth = 1.0f;
+        deviceContext_->RSSetViewports(1, &vp);
+    }
+
+    void Dx11Context::EndSceneRender()
+    {
+        // Rebind the backbuffer RTV so ImGui can draw to it.
+        // The ImGui DX11 backend does not rebind the RTV itself; it expects
+        // the render target to already be bound when RenderDrawData is called.
+        if (rtv_)
+        {
+            deviceContext_->OMSetRenderTargets(1, rtv_.GetAddressOf(), dsv_.Get());
+        }
+        else
+        {
+            // Fallback: unbind if backbuffer RTV is not available
+            deviceContext_->OMSetRenderTargets(0, nullptr, nullptr);
+        }
+    }
+
+    void Dx11Context::CreateSceneResources(uint32_t width, uint32_t height)
+    {
+        if (!device_ || width == 0 || height == 0)
+        {
+            return;
+        }
+
+        // Create color texture (SRV for ImGui sampling)
+        D3D11_TEXTURE2D_DESC colorDesc{};
+        colorDesc.Width = width;
+        colorDesc.Height = height;
+        colorDesc.MipLevels = 1;
+        colorDesc.ArraySize = 1;
+        colorDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        colorDesc.SampleDesc.Count = 1;
+        colorDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+
+        HRESULT hr = device_->CreateTexture2D(&colorDesc, nullptr, sceneTexture_.GetAddressOf());
+        ThrowIfFailed(hr, "Failed to create scene color texture.");
+
+        hr = device_->CreateRenderTargetView(sceneTexture_.Get(), nullptr, sceneRenderTargetView_.GetAddressOf());
+        ThrowIfFailed(hr, "Failed to create scene render target view.");
+
+        hr = device_->CreateShaderResourceView(sceneTexture_.Get(), nullptr, sceneTextureSRV_.GetAddressOf());
+        ThrowIfFailed(hr, "Failed to create scene texture SRV.");
+
+        // Create depth stencil texture and view
+        D3D11_TEXTURE2D_DESC depthDesc{};
+        depthDesc.Width = width;
+        depthDesc.Height = height;
+        depthDesc.MipLevels = 1;
+        depthDesc.ArraySize = 1;
+        depthDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        depthDesc.SampleDesc.Count = 1;
+        depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+
+        hr = device_->CreateTexture2D(&depthDesc, nullptr, sceneDepthStencil_.GetAddressOf());
+        ThrowIfFailed(hr, "Failed to create scene depth stencil texture.");
+
+        hr = device_->CreateDepthStencilView(sceneDepthStencil_.Get(), nullptr, sceneDepthStencilView_.GetAddressOf());
+        ThrowIfFailed(hr, "Failed to create scene depth stencil view.");
+
+        sceneTextureWidth_ = width;
+        sceneTextureHeight_ = height;
+
+        LOG_INFO("Dx11Context", "CreateSceneResources",
+            "Created scene render target: " + std::to_string(width) + "x" + std::to_string(height));
+    }
+
+    void Dx11Context::DestroySceneResources()
+    {
+        sceneTexture_.Reset();
+        sceneRenderTargetView_.Reset();
+        sceneTextureSRV_.Reset();
+        sceneDepthStencil_.Reset();
+        sceneDepthStencilView_.Reset();
+        sceneTextureWidth_ = 0;
+        sceneTextureHeight_ = 0;
     }
 }

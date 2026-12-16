@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <d3d11.h>
@@ -102,6 +103,10 @@ namespace renderer
         assets::AssetManager* assetManager_ = nullptr;
         const assets::MaterialLibrary* materials_ = nullptr;
         std::unordered_map<std::string, RenderObject> renderObjectCache_{};
+        std::unordered_set<std::string> assetErrorLog_{};
+        bool diagnosticLogged_ = false;
+        bool drawExecutedLogged_ = false;
+        bool mvpDiagLogged_ = false;
         std::unordered_map<std::string, Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>> textureSrvCache_{};
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> whiteTextureSrv_;
     };

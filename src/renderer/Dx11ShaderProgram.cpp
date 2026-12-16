@@ -1,5 +1,6 @@
 #include "renderer/Dx11ShaderProgram.h"
 #include "core/Logger.h"
+#include "core/Paths.h"
 
 #include <d3dcommon.h>
 #include <d3dcompiler.h>
@@ -71,6 +72,14 @@ namespace renderer
             return false;
         }
 
+        // D3DCompileFromFile resolves relative paths against the process CWD.
+        // Anchor shader paths on the executable so run_editor.bat (CWD=builds)
+        // finds the harness data directories at the project root.
+        const std::wstring resolvedVertexPath =
+            core::Paths::ToWideUtf8(core::Paths::ResolveDataPath(NarrowFromWide(vertexShaderPath)));
+        const std::wstring resolvedPixelPath =
+            core::Paths::ToWideUtf8(core::Paths::ResolveDataPath(NarrowFromWide(pixelShaderPath)));
+
         UINT compileFlags = D3DCOMPILE_ENABLE_STRICTNESS;
 #if defined(_DEBUG)
         compileFlags |= D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION;
@@ -83,7 +92,7 @@ namespace renderer
         const std::string shaderName = (programName && programName[0] != '\0') ? programName : defaultName;
 
         HRESULT hr = D3DCompileFromFile(
-            vertexShaderPath,
+            resolvedVertexPath.c_str(),
             nullptr,
             D3D_COMPILE_STANDARD_FILE_INCLUDE,
             vsEntryPoint,
@@ -94,14 +103,34 @@ namespace renderer
             errors.GetAddressOf());
         if (FAILED(hr))
         {
-            const char* msg = errors ? static_cast<const char*>(errors->GetBufferPointer()) : "Unknown VS compile error.";
+            const std::wstring path = resolvedVertexPath;
+            const std::string pathNarrow = NarrowFromWide(path.c_str());
+            const char* blob = (errors && errors->GetBufferSize() > 0)
+                ? static_cast<const char*>(errors->GetBufferPointer())
+                : nullptr;
+            std::string msg;
+            if (blob)
+            {
+                msg = std::string("Vertex shader compile failed: ") + blob;
+            }
+            else
+            {
+                msg = "Vertex shader file could not be compiled (HRESULT 0x"
+                    + ([](HRESULT code) {
+                        char buf[16];
+                        snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
+                        return std::string(buf);
+                    })(hr)
+                    + "). Check that the file exists relative to the working directory: "
+                    + pathNarrow;
+            }
             LOG_ERROR("Dx11ShaderProgram", "LoadFromFiles", msg);
-            MessageBoxA(nullptr, msg, "Vertex Shader Compile Error", MB_ICONERROR | MB_OK);
+            MessageBoxA(nullptr, msg.c_str(), "Vertex Shader Compile Error", MB_ICONERROR | MB_OK);
             ExitProcess(static_cast<UINT>(hr));
         }
 
         hr = D3DCompileFromFile(
-            pixelShaderPath,
+            resolvedPixelPath.c_str(),
             nullptr,
             D3D_COMPILE_STANDARD_FILE_INCLUDE,
             psEntryPoint,
@@ -112,9 +141,29 @@ namespace renderer
             errors.ReleaseAndGetAddressOf());
         if (FAILED(hr))
         {
-            const char* msg = errors ? static_cast<const char*>(errors->GetBufferPointer()) : "Unknown PS compile error.";
+            const std::wstring path = resolvedPixelPath;
+            const std::string pathNarrow = NarrowFromWide(path.c_str());
+            const char* blob = (errors && errors->GetBufferSize() > 0)
+                ? static_cast<const char*>(errors->GetBufferPointer())
+                : nullptr;
+            std::string msg;
+            if (blob)
+            {
+                msg = std::string("Pixel shader compile failed: ") + blob;
+            }
+            else
+            {
+                msg = "Pixel shader file could not be compiled (HRESULT 0x"
+                    + ([](HRESULT code) {
+                        char buf[16];
+                        snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
+                        return std::string(buf);
+                    })(hr)
+                    + "). Check that the file exists relative to the working directory: "
+                    + pathNarrow;
+            }
             LOG_ERROR("Dx11ShaderProgram", "LoadFromFiles", msg);
-            MessageBoxA(nullptr, msg, "Pixel Shader Compile Error", MB_ICONERROR | MB_OK);
+            MessageBoxA(nullptr, msg.c_str(), "Pixel Shader Compile Error", MB_ICONERROR | MB_OK);
             ExitProcess(static_cast<UINT>(hr));
         }
 
