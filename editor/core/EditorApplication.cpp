@@ -79,7 +79,6 @@ namespace editor
     bool EditorApplication::OnInitialize()
     {
         instance_ = Instance();
-        viewport_.SetReservedPanelHeight(260);
 
         if (!SelectProjectAndLoadScene())
         {
@@ -136,13 +135,25 @@ namespace editor
         }
 
         editorUi_.BeginFrame();
+
+        // The central dock node rect is extracted during BeginFrame; apply it
+        // every frame so the DX11 viewport always matches the Scene node.
+        ApplyViewportLayout();
+
         editorUi_.SetSelectedEntity(selection_.SelectedEntity());
         editorUi_.Update(sceneManager_.MutableScene(), engineContext_.Assets(), dtSeconds);
         selection_.SetSelectedEntity(sceneManager_.GetScene(), editorUi_.SelectedEntity());
 
-        const float aspect = (viewport_.ViewportHeight() > 0)
-            ? (static_cast<float>(Width()) / static_cast<float>(viewport_.ViewportHeight()))
-            : (16.0f / 9.0f);
+        // Derive camera aspect from the Scene View dock node when available.
+        float aspect = 16.0f / 9.0f;
+        float nodeWidth = 0.0f;
+        float nodeHeight = 0.0f;
+        if (editorUi_.GetCentralNodeRect(nullptr, nullptr, &nodeWidth, &nodeHeight)
+            && nodeHeight > 1.0f)
+        {
+            aspect = nodeWidth / nodeHeight;
+        }
+
         engineContext_.Renderer().SetCameraMatrices(
             editorUi_.Camera().GetView(),
             editorUi_.Camera().GetProjection(aspect));
@@ -420,20 +431,33 @@ namespace editor
         TreeView_SetTextColor(sceneTree_, RGB(0, 0, 0));
 
         RepositionEditorPanels();
+
+        // T3: the ImGui dockspace hosts the Scene view; the native panels stay
+        // hidden until T5 migrates them. They would otherwise occlude the
+        // bottom dock region.
+        ShowWindow(catalogLabel_, SW_HIDE);
+        ShowWindow(catalogTree_, SW_HIDE);
+        ShowWindow(sceneLabel_, SW_HIDE);
+        ShowWindow(sceneTree_, SW_HIDE);
+        ShowWindow(btnDelete_, SW_HIDE);
     }
 
     void EditorApplication::RepositionBackButton()
     {
         if (backButton_)
         {
-            MoveWindow(backButton_, static_cast<int>(Width()) - 154, 14, 140, 30, TRUE);
+            // Top-left corner: the right edge overlaps the Inspector dock node.
+            MoveWindow(backButton_, 14, 14, 140, 30, TRUE);
         }
     }
 
     void EditorApplication::RepositionEditorPanels()
     {
-        const int panelTop = static_cast<int>(viewport_.ViewportHeight()) + 8;
-        const int treeHeight = 260 - 72;
+        // T5 migrates native controls into the dockspace. During T3 the native
+        // panels stay visible but are positioned relative to the window bottom.
+        const int panelHeight = 200;
+        const int panelTop = static_cast<int>(Height()) - panelHeight - 8;
+        const int treeHeight = panelHeight - 72;
         const int catalogWidth = static_cast<int>(Width() * 0.4f) - 20;
         const int sceneWidth = static_cast<int>(Width()) - catalogWidth - 42;
 
@@ -586,7 +610,26 @@ namespace editor
 
     void EditorApplication::ApplyViewportLayout()
     {
-        engineContext_.SetViewport(0, 0, Width(), viewport_.ViewportHeight());
-        engineContext_.Renderer().OnResize(Width(), viewport_.ViewportHeight());
+        // Use central dock node rect when available (dockspace layout),
+        // otherwise fall back to full window height.
+        float nodeX = 0.0f;
+        float nodeY = 0.0f;
+        float nodeWidth = 0.0f;
+        float nodeHeight = 0.0f;
+
+        if (editorUi_.GetCentralNodeRect(&nodeX, &nodeY, &nodeWidth, &nodeHeight))
+        {
+            engineContext_.SetViewport(
+                static_cast<uint32_t>(nodeX),
+                static_cast<uint32_t>(nodeY),
+                static_cast<uint32_t>(nodeWidth),
+                static_cast<uint32_t>(nodeHeight));
+        }
+        else
+        {
+            engineContext_.SetViewport(0, 0, Width(), Height());
+        }
+
+        engineContext_.Renderer().OnResize(Width(), Height());
     }
 }

@@ -31,7 +31,14 @@ namespace editor
         bool WantsCaptureMouse() const { return wantsCaptureMouse_; }
         bool WantsCaptureKeyboard() const { return wantsCaptureKeyboard_; }
 
+        // Central dock node rect in client-area pixels (for DX11 viewport).
+        // Returns false if no central node is available yet.
+        bool GetCentralNodeRect(float* x, float* y, float* width, float* height) const;
+
     private:
+        void ApplyEditorTheme();
+        void BuildDefaultDockLayout();
+
         core::Window* window_ = nullptr;
         renderer::IRenderContext* context_ = nullptr;
         SceneCamera camera_{};
@@ -43,5 +50,11 @@ namespace editor
         bool useLocalSpace_ = false;
         bool wantsCaptureMouse_ = false;
         bool wantsCaptureKeyboard_ = false;
+        bool defaultLayoutBuilt_ = false;
+        float centralNodeX_ = 0.0f;
+        float centralNodeY_ = 0.0f;
+        float centralNodeWidth_ = 0.0f;
+        float centralNodeHeight_ = 0.0f;
+        bool hasCentralNodeRect_ = false;
     };
 }

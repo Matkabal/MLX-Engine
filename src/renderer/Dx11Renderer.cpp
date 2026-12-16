@@ -451,6 +451,13 @@ namespace renderer
         }
 
         outObject = RenderObject{};
+        // Fallback tint for the default scene triangle asset (no gltf material
+        // on the primitive): the object albedo defaults to white, so force red
+        // here. Assets with a baseColorFactor keep their material color.
+        outObject.albedo[0] = 0.85f;
+        outObject.albedo[1] = 0.12f;
+        outObject.albedo[2] = 0.12f;
+        outObject.albedo[3] = 1.0f;
         outObject.dynamicVertices.reserve(primitive.vertices.size());
         outObject.baseVertices.reserve(primitive.vertices.size());
         for (const auto& v : primitive.vertices)

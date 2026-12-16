@@ -10,12 +10,18 @@ namespace editor
     {
         SceneViewFrameData out{};
 #if DX11_WITH_IMGUI
-        ImGui::Begin("Scene");
+        // Transparent Scene window: the DX11 back buffer renders through it.
+        ImGui::SetNextWindowBgAlpha(0.0f);
+        ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoScrollbar
+            | ImGuiWindowFlags_NoScrollWithMouse
+            | ImGuiWindowFlags_NoCollapse;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        ImGui::Begin("Scene", nullptr, windowFlags);
+
         const ImVec2 size = ImGui::GetContentRegionAvail();
         out.viewportWidth = (size.x > 1.0f) ? size.x : 1.0f;
         out.viewportHeight = (size.y > 1.0f) ? size.y : 1.0f;
 
-        ImGui::TextUnformatted("Viewport");
         ImGui::InvisibleButton("scene_viewport", size);
         out.hovered = ImGui::IsItemHovered();
         out.focused = ImGui::IsItemFocused() || ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
@@ -38,6 +44,8 @@ namespace editor
             out.ndcX = ((mp.x - min.x) / width) * 2.0f - 1.0f;
             out.ndcY = 1.0f - ((mp.y - min.y) / height) * 2.0f;
         }
+
+        ImGui::PopStyleVar();
         ImGui::End();
 #endif
         return out;

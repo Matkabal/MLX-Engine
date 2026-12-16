@@ -90,6 +90,15 @@ namespace renderer
         viewportWidth_ = width;
         viewportHeight_ = height;
         UpdateViewport();
+
+        // Apply immediately: the render target is already bound by BeginFrame,
+        // so callers mid-frame get the new viewport in the current frame
+        // instead of waiting for the next BeginFrame. Cheap: RSSetViewports is
+        // a constant-time state set.
+        if (deviceContext_)
+        {
+            deviceContext_->RSSetViewports(1, &viewport_);
+        }
     }
 
     bool Dx11Context::BeginFrame(const float clearColor[4])
