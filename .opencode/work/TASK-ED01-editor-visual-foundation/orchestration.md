@@ -10,8 +10,8 @@ files + handoffs are the working records.
 |------|-------|--------|---------|
 | ED-01-T1 | ImGui docking upgrade (5dbebdb) + CMake + build proof | COMPLETED (2026-12-15) | handoffs/ED-01-T1.md |
 | ED-01-T2 | Win32 -> ImGui input wiring (engine-safe hook) | COMPLETED (2026-12-15) | handoffs/ED-01-T2.md |
-| ED-01-T3 | Dark theme + DockingEnable + main dockspace (Scene center) | IN_PROGRESS | handoffs/ED-01-T3.md |
-| ED-01-T4 | Menu bar / toolbar / status bar / notifications | NOT_STARTED | handoffs/ED-01-T4.md |
+| ED-01-T3 | Dark theme + DockingEnable + main dockspace (Scene center) | COMPLETED (2026-12-16, aef14a4) | handoffs/ED-01-T3.md |
+| ED-01-T4 | Menu bar / toolbar / status bar / notifications | COMPLETED (2026-12-16) — graphical validation pending | handoffs/ED-01-T4.md |
 | ED-01-T5 | Dockable panels Project/Hierarchy/Inspector/Console (+ Logger sink) | NOT_STARTED | handoffs/ED-01-T5.md |
 | ED-01-T6 | Layout persistence (config path) + Reset Layout + recovery | NOT_STARTED | handoffs/ED-01-T6.md |
 | ED-01-T7 | Verification (native tests, MinGW build, Wine smoke) + final report | NOT_STARTED | handoffs/ED-01-T7.md |

@@ -139,6 +139,9 @@ namespace editor
             return false;
         }
 
+        // Menu bar, toolbar and keyboard shortcuts dispatch through this handler.
+        editorUi_.SetCommandHandler([this](EditorCommand command) { HandleEditorCommand(command); });
+
         // Create offscreen scene render target for ImGui::Image display
         if (engineContext_.RenderContext().GetBackendType() == renderer::RenderBackendType::DirectX11)
         {
@@ -228,6 +231,26 @@ namespace editor
         editorUi_.Update(sceneManager_.MutableScene(), engineContext_.Assets(), dtSeconds);
         selection_.SetSelectedEntity(sceneManager_.GetScene(), editorUi_.SelectedEntity());
 
+        // Status bar reflects real runtime state (project, scene, selection,
+        // dirty state) derived from the current editor state each frame.
+        {
+            EditorCommandContext ctx;
+            ctx.projectPath = projectManager_.ActiveProjectPath();
+            ctx.scenePath = projectManager_.ActiveScenePath();
+            const std::filesystem::path scenePath(ctx.scenePath);
+            ctx.sceneName = scenePath.stem().string();
+            ctx.sceneDirty = SaveSceneIfChanged();
+
+            const ecs::Entity selectedEntity = selection_.SelectedEntity();
+            if (selectedEntity != ecs::kInvalidEntity)
+            {
+                const auto* nameComponent =
+                    sceneManager_.GetScene().Components().Get<scene::NameComponent>(selectedEntity);
+                ctx.selectedName = nameComponent ? nameComponent->value : std::string{};
+            }
+            editorUi_.SetStatusBarState(ctx);
+        }
+
         // Derive camera aspect from the Scene View dock node when available.
         float aspect = 16.0f / 9.0f;
         if (nodeHeight > 1.0f)
@@ -262,6 +285,182 @@ namespace editor
         {
             sceneSaveElapsed_ = 0.0f;
             SaveSceneIfChanged();
+        }
+    }
+
+    void EditorApplication::HandleEditorCommand(EditorCommand command)
+    {
+        switch (command)
+        {
+            case EditorCommand::SaveScene:
+            {
+                // An explicit save always writes; the toast only on success.
+                if (SaveSceneIfChanged(true))
+                {
+                    editorUi_.QueueNotification("Scene saved.", NotificationSeverity::Info);
+                }
+                break;
+            }
+            case EditorCommand::Exit:
+            {
+                // Destroying the window triggers WM_CLOSE -> WM_DESTROY ->
+                // PostQuitMessage(0), which ends the Application::Run() loop
+                // and lets OnShutdown() flush the scene.
+                DestroyWindow(MainWindow().GetHandle());
+                break;
+            }
+            case EditorCommand::DeleteSelected:
+            {
+                DeleteSelectedEntity();
+                break;
+            }
+            case EditorCommand::DuplicateSelected:
+            {
+                const ecs::Entity source = selection_.SelectedEntity();
+                if (source == ecs::kInvalidEntity)
+                {
+                    editorUi_.QueueNotification("Nothing selected to duplicate.", NotificationSeverity::Warning);
+                    break;
+                }
+
+                scene::Scene& scene = sceneManager_.MutableScene();
+                const scene::SceneObjectId duplicatedId = scene.DuplicateObject(scene.GetObjectId(source));
+                const ecs::Entity duplicated = scene.FindEntity(duplicatedId);
+                if (duplicated == ecs::kInvalidEntity)
+                {
+                    editorUi_.QueueNotification("Duplicate failed.", NotificationSeverity::Error);
+                    break;
+                }
+
+                selection_.SetSelectedEntity(scene, duplicated);
+                editorUi_.SetSelectedEntity(duplicated);
+                SaveSceneIfChanged();
+                RefreshSceneTree();
+                editorUi_.QueueNotification("Object duplicated.", NotificationSeverity::Info);
+                break;
+            }
+            case EditorCommand::CreateEmpty:
+            case EditorCommand::CreateCamera:
+            case EditorCommand::CreateLight:
+            {
+                scene::SceneObjectType type = scene::SceneObjectType::Empty;
+                std::string label;
+                switch (command)
+                {
+                    case EditorCommand::CreateEmpty:
+                        type = scene::SceneObjectType::Empty;
+                        label = "Empty Object";
+                        break;
+                    case EditorCommand::CreateCamera:
+                        type = scene::SceneObjectType::Camera;
+                        label = "Camera";
+                        break;
+                    case EditorCommand::CreateLight:
+                        type = scene::SceneObjectType::Light;
+                        label = "Light";
+                        break;
+                    default:
+                        break;
+                }
+
+                scene::Scene& scene = sceneManager_.MutableScene();
+                const scene::SceneObjectId createdId = scene.CreateObject(type, label);
+                const ecs::Entity created = scene.FindEntity(createdId);
+                if (created == ecs::kInvalidEntity)
+                {
+                    editorUi_.QueueNotification(label + " creation failed.", NotificationSeverity::Error);
+                    break;
+                }
+
+                selection_.SetSelectedEntity(scene, created);
+                editorUi_.SetSelectedEntity(created);
+                SaveSceneIfChanged();
+                RefreshSceneTree();
+                editorUi_.QueueNotification(label + " created.", NotificationSeverity::Info);
+                break;
+            }
+            case EditorCommand::CreateMeshObject:
+            {
+                if (placementAsset_.empty())
+                {
+                    editorUi_.QueueNotification("No mesh asset selected; cannot create a mesh object.", NotificationSeverity::Warning);
+                    break;
+                }
+
+                scene::Scene& scene = sceneManager_.MutableScene();
+                const scene::SceneObjectId createdId = sceneManager_.InstantiateMeshObject(placementAsset_, math::Transform{});
+                const ecs::Entity created = scene.FindEntity(createdId);
+                if (created == ecs::kInvalidEntity)
+                {
+                    editorUi_.QueueNotification("Mesh object creation failed.", NotificationSeverity::Error);
+                    break;
+                }
+
+                selection_.SetSelectedEntity(scene, created);
+                editorUi_.SetSelectedEntity(created);
+                SaveSceneIfChanged();
+                RefreshSceneTree();
+                editorUi_.QueueNotification("Mesh object created.", NotificationSeverity::Info);
+                break;
+            }
+            case EditorCommand::ResetTransform:
+            {
+                const ecs::Entity selected = selection_.SelectedEntity();
+                if (selected == ecs::kInvalidEntity)
+                {
+                    editorUi_.QueueNotification("Nothing selected to reset.", NotificationSeverity::Warning);
+                    break;
+                }
+
+                auto* transform = sceneManager_.MutableScene().Components().Get<scene::TransformComponent>(selected);
+                if (transform == nullptr)
+                {
+                    editorUi_.QueueNotification("Selection has no transform.", NotificationSeverity::Warning);
+                    break;
+                }
+
+                // Reset only position/rotation/scale; the parent link is kept.
+                transform->local = math::Transform{};
+                SaveSceneIfChanged();
+                editorUi_.QueueNotification("Transform reset.", NotificationSeverity::Info);
+                break;
+            }
+            case EditorCommand::FocusSelected:
+            {
+                const ecs::Entity selected = selection_.SelectedEntity();
+                if (selected == ecs::kInvalidEntity)
+                {
+                    editorUi_.QueueNotification("Nothing selected to focus.", NotificationSeverity::Warning);
+                    break;
+                }
+
+                const auto* transform =
+                    sceneManager_.GetScene().Components().Get<scene::TransformComponent>(selected);
+                const math::Vec3 center = transform ? transform->local.position : math::Vec3{};
+                editorUi_.Camera().FocusOn(center);
+                break;
+            }
+            case EditorCommand::ResetLayout:
+            {
+                // Rebuild the dock layout: drop the layout state so the next
+                // frame re-creates the default dockspace arrangement.
+                editorUi_.RebuildDockLayout();
+                break;
+            }
+            case EditorCommand::About:
+            {
+                editorUi_.QueueNotification(
+                    "MLX Editor — DirectX 11 engine study project.", NotificationSeverity::Info);
+                break;
+            }
+            case EditorCommand::Undo:
+            case EditorCommand::Redo:
+            case EditorCommand::ImportAsset:
+            case EditorCommand::AddComponent:
+            case EditorCommand::RemoveComponent:
+            default:
+                // Disabled in the UI; no implementation exists for these yet.
+                break;
         }
     }
 
@@ -331,6 +530,9 @@ namespace editor
             MessageBoxA(nullptr, "Failed to reinitialize editor UI.", "Editor Error", MB_ICONERROR | MB_OK);
             return;
         }
+
+        // The UI was re-initialized, so the command handler must be reinstalled.
+        editorUi_.SetCommandHandler([this](EditorCommand command) { HandleEditorCommand(command); });
 
         InstallImGuiInputHook();
 
@@ -513,7 +715,7 @@ namespace editor
     void EditorApplication::CreateBackButton()
     {
         backButton_ = CreateWindowExW(
-            0, L"BUTTON", L"Trocar Projeto", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            0, L"BUTTON", L"Switch Project", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
             0, 0, 140, 30, MainWindow().GetHandle(),
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(core::Window::kBackToStartCommandId)),
             instance_, nullptr);
@@ -718,20 +920,33 @@ namespace editor
         RefreshSceneTree();
     }
 
-    void EditorApplication::SaveSceneIfChanged()
+    bool EditorApplication::SaveSceneIfChanged(bool force)
     {
         const std::string currentJson = assets::SceneRepository::BuildSceneJson(
             sceneManager_.GetScene().ExportSceneObjects());
-        if (currentJson == lastSavedSceneJson_)
+        if (!force && currentJson == lastSavedSceneJson_)
         {
-            return;
+            return false;
         }
 
         std::string saveError;
         if (sceneManager_.SaveScene(projectManager_.ActiveScenePath(), &saveError))
         {
             lastSavedSceneJson_ = std::move(currentJson);
+            sceneSaveFailed_ = false;
+            return true;
         }
+
+        // Failed save: surface a visible ERROR notification. Repeat toasts for
+        // the same failure episode are suppressed; the next success resets it.
+        if (!sceneSaveFailed_)
+        {
+            sceneSaveFailed_ = true;
+            editorUi_.QueueNotification(
+                "Scene save failed: " + (saveError.empty() ? std::string("unknown error") : saveError),
+                NotificationSeverity::Error);
+        }
+        return false;
     }
 
     void EditorApplication::ApplyViewportLayout()

@@ -5,6 +5,9 @@
 #include "core/Logger.h"
 #include "editor/ImGuiSupport.h"
 #include "renderer/Dx11Context.h"
+#include "scene/components/CameraComponent.h"
+#include "scene/components/LightComponent.h"
+#include "scene/components/MeshRendererComponent.h"
 #include "scene/components/NameComponent.h"
 #include "scene/components/TransformComponent.h"
 
@@ -278,6 +281,16 @@ namespace editor
 #endif
     }
 
+    // T4: request a dock layout rebuild; the layout is rebuilt on the next
+    // BeginFrame (BuildDefaultDockLayout runs again).
+    void EditorUI::RebuildDockLayout()
+    {
+#if DX11_WITH_IMGUI
+        ImGui::DockBuilderRemoveNode(kDefaultDockspaceId);
+        defaultLayoutBuilt_ = false;
+#endif
+    }
+
     void EditorUI::Update(scene::Scene& scene, assets::AssetManager& assetManager, float dtSeconds)
     {
         (void)assetManager;
@@ -304,39 +317,12 @@ namespace editor
         wantsCaptureMouse_ = ImGui::GetIO().WantCaptureMouse;
         wantsCaptureKeyboard_ = ImGui::GetIO().WantCaptureKeyboard;
 
-        if (!wantsCaptureKeyboard_)
-        {
-            if (ImGui::IsKeyPressed(ImGuiKey_W))
-            {
-                gizmo_.SetMode(GizmoMode::Translate);
-            }
-            if (ImGui::IsKeyPressed(ImGuiKey_E))
-            {
-                gizmo_.SetMode(GizmoMode::Rotate);
-            }
-            if (ImGui::IsKeyPressed(ImGuiKey_R))
-            {
-                gizmo_.SetMode(GizmoMode::Scale);
-            }
-            if (ImGui::IsKeyPressed(ImGuiKey_Delete) && selectedEntity_ != ecs::kInvalidEntity)
-            {
-                scene.DestroyObject(scene.GetObjectId(selectedEntity_));
-                selectedEntity_ = ecs::kInvalidEntity;
-            }
-            if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) && selectedEntity_ != ecs::kInvalidEntity)
-            {
-                const scene::SceneObjectId duplicated = scene.DuplicateObject(scene.GetObjectId(selectedEntity_));
-                selectedEntity_ = scene.FindEntity(duplicated);
-            }
-            if (ImGui::IsKeyPressed(ImGuiKey_F) && selectedEntity_ != ecs::kInvalidEntity)
-            {
-                camera_.FocusOn(GetSelectionCenter(scene, selectedEntity_));
-            }
-            if (ImGui::IsKeyPressed(ImGuiKey_L))
-            {
-                useLocalSpace_ = !useLocalSpace_;
-            }
-        }
+        HandleKeyboardShortcuts(scene);
+
+        // T4: menu bar and toolbar are drawn before the panels so the dock
+        // layout (built on this same frame) reserves their space.
+        DrawMenuBar();
+        DrawToolbar();
 
         if (ImGui::Begin("Tools"))
         {
@@ -388,7 +374,434 @@ namespace editor
         gizmoInput.ndcY = viewData.ndcY;
         gizmoInput.aspect = (viewData.viewportHeight > 0.0f) ? (viewData.viewportWidth / viewData.viewportHeight) : 1.0f;
         gizmo_.Update(scene, selectedEntity_, camera_, gizmoInput);
+
+        DrawStatusBar();
+        DrawNotifications(dtSeconds);
     }
+
+    void EditorUI::QueueNotification(const std::string& text, NotificationSeverity severity)
+    {
+        if (text.empty())
+        {
+            return;
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        notifications_.push_back(Notification{
+            text,
+            severity,
+            now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<float>(kNotificationLifetimeSeconds))});
+        while (notifications_.size() > kMaxNotifications)
+        {
+            notifications_.pop_front();
+        }
+    }
+
+#if DX11_WITH_IMGUI
+    namespace
+    {
+        ImVec4 SeverityColor(NotificationSeverity severity)
+        {
+            switch (severity)
+            {
+            case NotificationSeverity::Error:
+                return ImVec4(0.92f, 0.34f, 0.34f, 1.0f);
+            case NotificationSeverity::Warning:
+                return ImVec4(0.95f, 0.78f, 0.30f, 1.0f);
+            case NotificationSeverity::Info:
+            default:
+                return ImVec4(0.55f, 0.78f, 0.55f, 1.0f);
+            }
+        }
+    }
+
+    void EditorUI::DrawMenuBar()
+    {
+        if (!ImGui::BeginMainMenuBar())
+        {
+            return;
+        }
+
+        const bool hasHandler = static_cast<bool>(commandHandler_);
+        auto dispatch = [this](EditorCommand command)
+        {
+            if (commandHandler_)
+            {
+                commandHandler_(command);
+            }
+        };
+        // Helper: menu item that is enabled only when the handler exists.
+        auto item = [&dispatch, hasHandler](const char* label) -> bool
+        {
+            return ImGui::MenuItem(label, nullptr, false, hasHandler);
+        };
+        auto disabledItem = [](const char* label, const char* reason)
+        {
+            ImGui::BeginDisabled();
+            ImGui::MenuItem(label, nullptr, false, false);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("%s", reason);
+            }
+        };
+
+        if (ImGui::BeginMenu("File"))
+        {
+            if (item("Save Scene"))
+            {
+                dispatch(EditorCommand::SaveScene);
+            }
+            ImGui::Separator();
+            if (item("Exit"))
+            {
+                dispatch(EditorCommand::Exit);
+            }
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("Edit"))
+        {
+            disabledItem("Undo", "Undo is not implemented yet.");
+            disabledItem("Redo", "Redo is not implemented yet.");
+            ImGui::Separator();
+            if (item("Delete"))
+            {
+                dispatch(EditorCommand::DeleteSelected);
+            }
+            if (item("Duplicate"))
+            {
+                dispatch(EditorCommand::DuplicateSelected);
+            }
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("Assets"))
+        {
+            disabledItem("Import Asset", "Asset import is not implemented yet.");
+            ImGui::Separator();
+            if (item("Create Empty"))
+            {
+                dispatch(EditorCommand::CreateEmpty);
+            }
+            if (item("Create Camera"))
+            {
+                dispatch(EditorCommand::CreateCamera);
+            }
+            if (item("Create Light"))
+            {
+                dispatch(EditorCommand::CreateLight);
+            }
+            if (item("Create Mesh Object"))
+            {
+                dispatch(EditorCommand::CreateMeshObject);
+            }
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("GameObject"))
+        {
+            if (item("Reset Transform"))
+            {
+                dispatch(EditorCommand::ResetTransform);
+            }
+            if (item("Focus Selected"))
+            {
+                dispatch(EditorCommand::FocusSelected);
+            }
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("Component"))
+        {
+            disabledItem("Add Component", "Component commands are not implemented yet.");
+            disabledItem("Remove Component", "Component commands are not implemented yet.");
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("Tools"))
+        {
+            if (item("Reset Layout"))
+            {
+                dispatch(EditorCommand::ResetLayout);
+            }
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("Window"))
+        {
+            disabledItem("Panels", "Panel management is not implemented yet.");
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("Help"))
+        {
+            if (item("About"))
+            {
+                dispatch(EditorCommand::About);
+            }
+            ImGui::EndMenu();
+        }
+
+        ImGui::EndMainMenuBar();
+    }
+
+    void EditorUI::DrawToolbar()
+    {
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 2.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 2.0f));
+
+        const bool hasHandler = static_cast<bool>(commandHandler_);
+        auto dispatch = [this](EditorCommand command)
+        {
+            if (commandHandler_)
+            {
+                commandHandler_(command);
+            }
+        };
+
+        const float startX = ImGui::GetCursorPosX();
+        ImGui::SetCursorPosX(startX + 4.0f);
+
+        // Save
+        ImGui::BeginDisabled(!hasHandler);
+        if (ImGui::Button("Save"))
+        {
+            dispatch(EditorCommand::SaveScene);
+        }
+        ImGui::EndDisabled();
+        if (!hasHandler && ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("Save Scene is unavailable.");
+        }
+
+        ImGui::SameLine();
+        // Duplicate
+        ImGui::BeginDisabled(!hasHandler || selectedEntity_ == ecs::kInvalidEntity);
+        if (ImGui::Button("Duplicate"))
+        {
+            dispatch(EditorCommand::DuplicateSelected);
+        }
+        ImGui::EndDisabled();
+        if (selectedEntity_ == ecs::kInvalidEntity && ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("Select an entity first.");
+        }
+
+        ImGui::SameLine();
+        // Delete
+        ImGui::BeginDisabled(!hasHandler || selectedEntity_ == ecs::kInvalidEntity);
+        if (ImGui::Button("Delete"))
+        {
+            dispatch(EditorCommand::DeleteSelected);
+        }
+        ImGui::EndDisabled();
+        if (selectedEntity_ == ecs::kInvalidEntity && ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("Select an entity first.");
+        }
+
+        ImGui::SameLine();
+        ImGui::Separator();
+        ImGui::SameLine();
+
+        // Gizmo modes
+        ImGui::BeginDisabled(!hasHandler);
+        if (ImGui::Button("Move"))
+        {
+            gizmo_.SetMode(GizmoMode::Translate);
+        }
+        ImGui::EndDisabled();
+
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!hasHandler);
+        if (ImGui::Button("Rotate"))
+        {
+            gizmo_.SetMode(GizmoMode::Rotate);
+        }
+        ImGui::EndDisabled();
+
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!hasHandler);
+        if (ImGui::Button("Scale"))
+        {
+            gizmo_.SetMode(GizmoMode::Scale);
+        }
+        ImGui::EndDisabled();
+
+        ImGui::PopStyleVar(2);
+    }
+
+    void EditorUI::DrawStatusBar()
+    {
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 2.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 1.0f));
+
+        // Full-width bottom strip anchored to the main viewport.
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        const float barHeight = ImGui::GetFrameHeight() + 4.0f;
+        ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x, viewport->WorkPos.y + viewport->WorkSize.y - barHeight), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(viewport->WorkSize.x, barHeight), ImGuiCond_Always);
+        ImGui::SetNextWindowCollapsed(false, ImGuiCond_Always);
+
+        ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration
+            | ImGuiWindowFlags_NoNav
+            | ImGuiWindowFlags_NoMove
+            | ImGuiWindowFlags_NoResize
+            | ImGuiWindowFlags_NoSavedSettings
+            | ImGuiWindowFlags_NoBringToFrontOnFocus
+            | ImGuiWindowFlags_NoFocusOnAppearing;
+
+        if (ImGui::Begin("##StatusBar", nullptr, flags))
+        {
+            // Left: project / scene / dirty state.
+            if (!statusBar_.projectPath.empty())
+            {
+                ImGui::Text("Project: %s", statusBar_.projectPath.c_str());
+                ImGui::SameLine();
+                ImGui::TextDisabled("|");
+                ImGui::SameLine();
+            }
+            if (!statusBar_.sceneName.empty())
+            {
+                ImGui::Text("Scene: %s", statusBar_.sceneName.c_str());
+                ImGui::SameLine();
+                ImGui::TextDisabled("|");
+                ImGui::SameLine();
+            }
+            ImGui::Text("%s", statusBar_.sceneDirty ? "Unsaved changes" : "Saved");
+
+            // Right: selection.
+            const float textWidth = ImGui::CalcTextSize(statusBar_.selectedName.empty() ? "No selection" : statusBar_.selectedName.c_str()).x;
+            ImGui::SameLine(ImGui::GetWindowWidth() - textWidth - 16.0f);
+            if (statusBar_.selectedName.empty())
+            {
+                ImGui::TextDisabled("No selection");
+            }
+            else
+            {
+                ImGui::Text("Selection: %s", statusBar_.selectedName.c_str());
+            }
+        }
+        ImGui::End();
+
+        ImGui::PopStyleVar(2);
+    }
+
+    void EditorUI::DrawNotifications(float dtSeconds)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        while (!notifications_.empty() && notifications_.front().expiresAt <= now)
+        {
+            notifications_.pop_front();
+        }
+        if (notifications_.empty())
+        {
+            return;
+        }
+
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        const float width = 320.0f;
+        const float padding = 8.0f;
+        const float rowHeight = 32.0f;
+        float yOffset = padding;
+
+        for (auto it = notifications_.rbegin(); it != notifications_.rend(); ++it)
+        {
+            ImGui::SetNextWindowPos(
+                ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - width - padding, viewport->WorkPos.y + yOffset),
+                ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(width, rowHeight), ImGuiCond_Always);
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.12f, 0.12f, 0.12f, 0.95f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 2.0f));
+            ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration
+                | ImGuiWindowFlags_NoNav
+                | ImGuiWindowFlags_NoMove
+                | ImGuiWindowFlags_NoSavedSettings
+                | ImGuiWindowFlags_AlwaysAutoResize
+                | ImGuiWindowFlags_NoBringToFrontOnFocus;
+            ImGui::Begin("##Notification", nullptr, flags);
+            ImGui::PushStyleColor(ImGuiCol_Text, SeverityColor(it->severity));
+            ImGui::TextWrapped("%s", it->text.c_str());
+            ImGui::PopStyleColor();
+            ImGui::End();
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor();
+            yOffset += rowHeight + 4.0f;
+        }
+
+        (void)dtSeconds;
+    }
+
+    void EditorUI::HandleKeyboardShortcuts(scene::Scene& scene)
+    {
+        if (wantsCaptureKeyboard_)
+        {
+            return;
+        }
+
+        auto dispatch = [this](EditorCommand command)
+        {
+            if (commandHandler_)
+            {
+                commandHandler_(command);
+            }
+        };
+
+        if (ImGui::IsKeyPressed(ImGuiKey_W))
+        {
+            gizmo_.SetMode(GizmoMode::Translate);
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_E))
+        {
+            gizmo_.SetMode(GizmoMode::Rotate);
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_R))
+        {
+            gizmo_.SetMode(GizmoMode::Scale);
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Delete) && selectedEntity_ != ecs::kInvalidEntity)
+        {
+            if (commandHandler_)
+            {
+                dispatch(EditorCommand::DeleteSelected);
+            }
+            else
+            {
+                scene.DestroyObject(scene.GetObjectId(selectedEntity_));
+                selectedEntity_ = ecs::kInvalidEntity;
+            }
+        }
+        if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) && selectedEntity_ != ecs::kInvalidEntity)
+        {
+            if (commandHandler_)
+            {
+                dispatch(EditorCommand::DuplicateSelected);
+            }
+            else
+            {
+                const scene::SceneObjectId duplicated = scene.DuplicateObject(scene.GetObjectId(selectedEntity_));
+                selectedEntity_ = scene.FindEntity(duplicated);
+            }
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_F) && selectedEntity_ != ecs::kInvalidEntity)
+        {
+            if (commandHandler_)
+            {
+                dispatch(EditorCommand::FocusSelected);
+            }
+            else
+            {
+                camera_.FocusOn(GetSelectionCenter(scene, selectedEntity_));
+            }
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_L))
+        {
+            useLocalSpace_ = !useLocalSpace_;
+        }
+    }
+#endif
 
     void EditorUI::EndFrame()
     {

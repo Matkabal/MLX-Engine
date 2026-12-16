@@ -1,6 +1,11 @@
 #pragma once
 
+#include <array>
+#include <chrono>
 #include <cstdint>
+#include <deque>
+#include <functional>
+#include <string>
 
 #include "assets/AssetManager.h"
 #include "core/Window.h"
@@ -15,6 +20,49 @@
 
 namespace editor
 {
+    // Commands dispatched by the menu bar, toolbar and keyboard shortcuts.
+    // Every command must have a real implementation in EditorApplication;
+    // commands without one are disabled in the UI.
+    enum class EditorCommand
+    {
+        SaveScene,
+        Exit,
+        Undo,
+        Redo,
+        DeleteSelected,
+        DuplicateSelected,
+        ImportAsset,
+        CreateEmpty,
+        CreateCamera,
+        CreateLight,
+        CreateMeshObject,
+        AddComponent,
+        RemoveComponent,
+        ResetTransform,
+        FocusSelected,
+        ResetLayout,
+        About,
+    };
+
+    enum class NotificationSeverity
+    {
+        Info,
+        Warning,
+        Error,
+    };
+
+    // Read-only context EditorApplication uses to feed the status bar.
+    struct EditorCommandContext
+    {
+        std::string projectPath;
+        std::string scenePath;
+        std::string sceneName;
+        std::string selectedName;
+        bool sceneDirty = false;
+    };
+
+    using EditorCommandHandler = std::function<void(EditorCommand)>;
+
     class EditorUI
     {
     public:
@@ -26,6 +74,7 @@ namespace editor
         void EndFrame();
 
         const SceneCamera& Camera() const { return camera_; }
+        SceneCamera& Camera() { return camera_; }
         ecs::Entity SelectedEntity() const { return selectedEntity_; }
         void SetSelectedEntity(ecs::Entity entity) { selectedEntity_ = entity; }
         bool WantsCaptureMouse() const { return wantsCaptureMouse_; }
@@ -35,9 +84,32 @@ namespace editor
         // Returns false if no central node is available yet.
         bool GetCentralNodeRect(float* x, float* y, float* width, float* height) const;
 
+        // T4: menu bar / toolbar / status bar / notifications.
+        void SetCommandHandler(EditorCommandHandler handler) { commandHandler_ = std::move(handler); }
+        void QueueNotification(const std::string& text, NotificationSeverity severity = NotificationSeverity::Info);
+        void SetStatusBarState(const EditorCommandContext& context) { statusBar_ = context; }
+        void RebuildDockLayout();
+
     private:
         void ApplyEditorTheme();
         void BuildDefaultDockLayout();
+#if DX11_WITH_IMGUI
+        void DrawMenuBar();
+        void DrawToolbar();
+        void DrawStatusBar();
+        void DrawNotifications(float dtSeconds);
+        void HandleKeyboardShortcuts(scene::Scene& scene);
+
+        struct Notification
+        {
+            std::string text;
+            NotificationSeverity severity = NotificationSeverity::Info;
+            std::chrono::steady_clock::time_point expiresAt{};
+        };
+#endif
+
+        static constexpr size_t kMaxNotifications = 8;
+        static constexpr float kNotificationLifetimeSeconds = 5.0f;
 
         core::Window* window_ = nullptr;
         renderer::IRenderContext* context_ = nullptr;
@@ -56,5 +128,10 @@ namespace editor
         float centralNodeWidth_ = 0.0f;
         float centralNodeHeight_ = 0.0f;
         bool hasCentralNodeRect_ = false;
+        EditorCommandHandler commandHandler_{};
+#if DX11_WITH_IMGUI
+        std::deque<Notification> notifications_{};
+        EditorCommandContext statusBar_{};
+#endif
     };
 }

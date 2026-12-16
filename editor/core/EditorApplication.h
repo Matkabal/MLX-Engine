@@ -49,7 +49,8 @@ namespace editor
         void LoadCatalogTree();
         void RefreshSceneTree();
         void DeleteSelectedEntity();
-        void SaveSceneIfChanged();
+        void HandleEditorCommand(EditorCommand command);
+        bool SaveSceneIfChanged(bool force = false);
         HTREEITEM InsertTreeItem(HWND tree, HTREEITEM parent, const std::wstring& text, LPARAM payload, std::deque<std::wstring>& textPool);
 
     private:
@@ -66,6 +67,9 @@ namespace editor
         std::string placementAsset_{};
         std::string lastSavedSceneJson_{};
         float sceneSaveElapsed_ = 0.0f;
+        // True while the last save attempt failed, so the ERROR toast is only
+        // queued once per failure episode instead of every save attempt.
+        bool sceneSaveFailed_ = false;
         int frameCount_ = 0;
         // True once the renderer and editor UI are initialized. WM_SIZE can be
         // delivered synchronously during window creation/show, before those
