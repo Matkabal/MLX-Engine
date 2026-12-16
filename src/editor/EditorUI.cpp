@@ -37,6 +37,10 @@ namespace editor
         constexpr const char* kInspectorWindowName = "Inspector";
         constexpr const char* kToolsWindowName = "Tools";
         constexpr ImGuiID kDefaultDockspaceId = 0x1E010001u;
+        
+        // T4: Toolbar and status bar heights (fixed regions above/below dockspace).
+        constexpr float kToolbarHeight = 32.0f;
+        constexpr float kStatusBarHeight = 24.0f;
 
         ImVec4 RgbToVec4(unsigned char r, unsigned char g, unsigned char b, float a = 1.0f)
         {
@@ -135,6 +139,7 @@ namespace editor
     {
 #if DX11_WITH_IMGUI
         // One-time default layout. Stable IDs; not rebuilt per frame.
+        // T4: Dockspace occupies the region between toolbar (top) and status bar (bottom).
         // Proportions per spec:
         //   Hierarchy ~20% left, Inspector ~25% right,
         //   bottom region (Project/Console) reserved via Tools dock (25% height),
@@ -147,7 +152,13 @@ namespace editor
 
         ImGuiID rootNode = ImGui::DockBuilderAddNode(
             kDefaultDockspaceId, ImGuiDockNodeFlags_DockSpace);
-        ImGui::DockBuilderSetNodeSize(rootNode, ImGui::GetMainViewport()->Size);
+        
+        // T4: Use the dockspace host window size (below toolbar, above status bar).
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        const ImVec2 dockspaceSize(
+            viewport->WorkSize.x,
+            viewport->WorkSize.y - kToolbarHeight - kStatusBarHeight);
+        ImGui::DockBuilderSetNodeSize(rootNode, dockspaceSize);
 
         // Split: left column (Hierarchy) and right remainder.
         ImGuiID leftId = ImGui::DockBuilderSplitNode(
@@ -241,8 +252,32 @@ namespace editor
         ImGui::NewFrame();
 
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
-        ImGui::SetNextWindowPos(viewport->WorkPos);
-        ImGui::SetNextWindowSize(viewport->WorkSize);
+        
+        // T4: Draw toolbar in a dedicated window at the top of the viewport.
+        ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x, viewport->WorkPos.y));
+        ImGui::SetNextWindowSize(ImVec2(viewport->WorkSize.x, kToolbarHeight));
+        ImGui::SetNextWindowCollapsed(false, ImGuiCond_Always);
+        
+        ImGuiWindowFlags toolbarFlags = ImGuiWindowFlags_NoDecoration
+            | ImGuiWindowFlags_NoNav
+            | ImGuiWindowFlags_NoMove
+            | ImGuiWindowFlags_NoResize
+            | ImGuiWindowFlags_NoSavedSettings
+            | ImGuiWindowFlags_NoBringToFrontOnFocus
+            | ImGuiWindowFlags_NoFocusOnAppearing;
+        
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 4.0f));
+        ImGui::Begin("##Toolbar", nullptr, toolbarFlags);
+        ImGui::PopStyleVar(2);
+        
+        DrawToolbar();
+        
+        ImGui::End();
+        
+        // T4: Dockspace host starts below the toolbar.
+        ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x, viewport->WorkPos.y + kToolbarHeight));
+        ImGui::SetNextWindowSize(ImVec2(viewport->WorkSize.x, viewport->WorkSize.y - kToolbarHeight - kStatusBarHeight));
         ImGui::SetNextWindowViewport(viewport->ID);
 
         ImGuiWindowFlags hostFlags = ImGuiWindowFlags_NoDecoration
@@ -319,10 +354,9 @@ namespace editor
 
         HandleKeyboardShortcuts(scene);
 
-        // T4: menu bar and toolbar are drawn before the panels so the dock
-        // layout (built on this same frame) reserves their space.
-        DrawMenuBar();
-        DrawToolbar();
+        // T4: menu bar is drawn by ImGui's main menu bar system.
+        // T4: toolbar is drawn in BeginFrame() inside a dedicated window.
+        // T4: panels are drawn here (hierarchy, inspector, scene view, tools).
 
         if (ImGui::Begin("Tools"))
         {
@@ -638,10 +672,12 @@ namespace editor
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 2.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 1.0f));
 
-        // Full-width bottom strip anchored to the main viewport.
+        // T4: Full-width bottom strip anchored to the main viewport, below the dockspace.
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
-        const float barHeight = ImGui::GetFrameHeight() + 4.0f;
-        ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x, viewport->WorkPos.y + viewport->WorkSize.y - barHeight), ImGuiCond_Always);
+        const float barHeight = kStatusBarHeight;
+        ImGui::SetNextWindowPos(
+            ImVec2(viewport->WorkPos.x, viewport->WorkPos.y + viewport->WorkSize.y - barHeight),
+            ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(viewport->WorkSize.x, barHeight), ImGuiCond_Always);
         ImGui::SetNextWindowCollapsed(false, ImGuiCond_Always);
 
