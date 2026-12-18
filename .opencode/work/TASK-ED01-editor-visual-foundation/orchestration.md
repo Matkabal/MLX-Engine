@@ -12,7 +12,7 @@ files + handoffs are the working records.
 | ED-01-T2 | Win32 -> ImGui input wiring (engine-safe hook) | COMPLETED (2026-12-15) | handoffs/ED-01-T2.md |
 | ED-01-T3 | Dark theme + DockingEnable + main dockspace (Scene center) | COMPLETED (2026-12-16, aef14a4) | handoffs/ED-01-T3.md |
 | ED-01-T4 | Menu bar / toolbar / status bar / notifications | COMPLETED (2026-12-16) — graphical validation pending | handoffs/ED-01-T4.md |
-| ED-01-T5 | Dockable panels Project/Hierarchy/Inspector/Console (+ Logger sink) | COMPLETED (2026-12-18) — build + tests pass; graphical validation pending | handoffs/ED-01-T5.md |
+| ED-01-T5 | Dockable panels Project/Hierarchy/Inspector/Console (+ Logger sink) | COMPLETED (2026-12-18) — build + tests pass; graphical validation confirmed on Windows | handoffs/ED-01-T5.md |
 | ED-01-T6 | Layout persistence (config path) + Reset Layout + recovery | NOT_STARTED | handoffs/ED-01-T6.md |
 | ED-01-T7 | Verification (native tests, MinGW build, Wine smoke) + final report | NOT_STARTED | handoffs/ED-01-T7.md |
 
@@ -27,5 +27,4 @@ files + handoffs are the working records.
 - Build artifacts copied to Windows desktop per user workflow (AGENTS.md convention).
 
 ## Current milestone
-T5 completed (2026-12-18). All code/build acceptance checks met. Windows deployment ready
-(exe + DLLs on desktop). Next task: ED-01-T6 (layout persistence) or user graphical validation of T5.
+T5 completed (2026-12-18) + refinement (dock layout restructure + Switch Project modal) validated on Windows. All code/build acceptance checks met. Uncommitted refinement diff pending user approval for commit. Next: ED-01-T6 (layout persistence) or user-directed follow-up.

@@ -21,7 +21,6 @@ namespace core
         void OnMouseMove(int32_t x, int32_t y) override;
         void OnMouseButton(bool leftDown) override;
         void OnMouseWheel(float delta) override;
-        void OnBackToStartRequested() override;
         void OnCommand(int id, int code) override;
         void OnNotify(const NMHDR* hdr) override;
 

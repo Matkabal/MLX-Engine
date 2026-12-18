@@ -55,11 +55,6 @@ namespace core
         OnMouseWheelDelta(delta);
     }
 
-    void Application::OnBackToStartRequested()
-    {
-        OnReturnToProjectBrowser();
-    }
-
     void Application::OnCommand(int id, int code)
     {
         OnWindowCommand(id, code);

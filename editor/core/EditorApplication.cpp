@@ -1,6 +1,7 @@
 #include "editor/core/EditorApplication.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <limits>
@@ -71,7 +72,7 @@ namespace editor
         // Build marker: grep "build marker" in log/engine.log to identify which
         // exe is actually running. Stale desktop exes produced mixed, confusing
         // logs; an absent marker means an older build is running.
-        LOG_INFO("EditorApplication", "OnInitialize", "build marker: 2026-12-16.v7 rebind-backbuffer");
+        LOG_INFO("EditorApplication", "OnInitialize", "build marker: 2026-12-18.v8 dock-refine-modal");
         LOG_DEBUG("EditorApplication", "OnInitialize", "start");
 
         if (!SelectProjectAndLoadScene())
@@ -92,7 +93,6 @@ namespace editor
         }
 
         viewport_.ResizeWindow(Width(), Height());
-        CreateBackButton();
 
         std::string rendererError;
         LOG_DEBUG("EditorApplication", "OnInitialize", "creating renderer");
@@ -109,7 +109,8 @@ namespace editor
             return false;
         }
 
-        // Menu bar, toolbar and keyboard shortcuts dispatch through this handler.
+        // Scene hub — the project browser is reachable in-editor via File →
+        // Switch Project (ImGui modal); the modal is opened on demand below.
         editorUi_.SetCommandHandler([this](EditorCommand command) { HandleEditorCommand(command); });
 
         // Project panel callbacks.
@@ -136,15 +137,8 @@ namespace editor
             };
 
             callbacks.onOpenProject = [this]() {
-                std::string selectedProjectPath;
-                if (!ProjectBrowserWindow::ShowModal(instance_, core::Paths::ResolveDataPath("projects"), selectedProjectPath))
-                {
-                    return;
-                }
-                initialProjectPath_ = selectedProjectPath;
-                projectManager_.OpenProject(selectedProjectPath);
-                sceneManager_.Clear();
-                SelectProjectAndLoadScene();
+                editorUi_.SetSwitchProjectModalOpen(true);
+                RefreshProjectList();
             };
 
             editorUi_.SetProjectPanelCallbacks(callbacks);
@@ -259,6 +253,11 @@ namespace editor
         // T4: Sync UI from selection service (service may have rejected invalid entity).
         editorUi_.SetSelectedEntity(selection_.SelectedEntity());
         editorUi_.Update(sceneManager_.MutableScene(), engineContext_.Assets(), dtSeconds);
+
+        // The Switch Project modal queues an action instead of executing it
+        // (mutating state mid-frame would race the scene/renderer). Consume it
+        // after the frame is drawn.
+        ProcessSwitchProjectModalAction();
 
         // Derive camera aspect from the Scene View dock node when available.
         float aspect = 16.0f / 9.0f;
@@ -459,6 +458,13 @@ namespace editor
                     "MLX Editor — DirectX 11 engine study project.", NotificationSeverity::Info);
                 break;
             }
+            case EditorCommand::SwitchProject:
+            {
+                // Project management via the ImGui modal (Scene hub).
+                editorUi_.SetSwitchProjectModalOpen(true);
+                RefreshProjectList();
+                break;
+            }
             case EditorCommand::Undo:
             case EditorCommand::Redo:
             case EditorCommand::ImportAsset:
@@ -487,7 +493,6 @@ namespace editor
         }
 
         viewport_.ResizeWindow(width, height);
-        RepositionBackButton();
         engineContext_.ResizeRenderer(width, height);
         // WM_SIZE may arrive during window creation/show, before the renderer
         // and editor UI exist (ApplyViewportLayout would dereference a null
@@ -562,15 +567,8 @@ namespace editor
             };
 
             callbacks.onOpenProject = [this]() {
-                std::string selectedProjectPath;
-                if (!ProjectBrowserWindow::ShowModal(instance_, core::Paths::ResolveDataPath("projects"), selectedProjectPath))
-                {
-                    return;
-                }
-                initialProjectPath_ = selectedProjectPath;
-                projectManager_.OpenProject(selectedProjectPath);
-                sceneManager_.Clear();
-                SelectProjectAndLoadScene();
+                editorUi_.SetSwitchProjectModalOpen(true);
+                RefreshProjectList();
             };
 
             editorUi_.SetProjectPanelCallbacks(callbacks);
@@ -688,22 +686,130 @@ namespace editor
 #endif
     }
 
-    void EditorApplication::CreateBackButton()
+    void EditorApplication::RefreshProjectList()
     {
-        backButton_ = CreateWindowExW(
-            0, L"BUTTON", L"Switch Project", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            0, 0, 140, 30, MainWindow().GetHandle(),
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(core::Window::kBackToStartCommandId)),
-            instance_, nullptr);
-        RepositionBackButton();
+        // Scan the data/projects directory for project folders (mirrors the
+        // legacy native browser: directories only, filesystem order).
+        namespace fs = std::filesystem;
+        auto& modal = editorUi_.ProjectModal();
+        modal.projectNames.clear();
+        modal.selectedProjectIndex = -1;
+
+        const std::string root = core::Paths::ResolveDataPath("projects");
+        std::error_code ec;
+        fs::create_directories(root, ec);
+        for (const auto& entry : fs::directory_iterator(root, ec))
+        {
+            if (entry.is_directory())
+            {
+                modal.projectNames.push_back(entry.path().string());
+            }
+        }
     }
 
-    void EditorApplication::RepositionBackButton()
+    void EditorApplication::ProcessSwitchProjectModalAction()
     {
-        if (backButton_)
+        using Action = editor::SwitchProjectModalAction;
+        const Action action = editorUi_.TakePendingAction();
+        if (action == Action::None)
         {
-            // Top-left corner: the right edge overlaps the Inspector dock node.
-            MoveWindow(backButton_, 14, 14, 140, 30, TRUE);
+            return;
+        }
+
+        auto& modal = editorUi_.ProjectModal();
+
+        switch (action)
+        {
+            case Action::CreateProject:
+            {
+                const std::string name = editorUi_.ProjectName();
+                if (name.empty())
+                {
+                    editorUi_.SetSwitchProjectError("Project name is required.");
+                    break;
+                }
+
+                std::error_code ec;
+                const std::filesystem::path projectPath =
+                    std::filesystem::path(core::Paths::ResolveDataPath("projects")) / name;
+                std::filesystem::create_directories(projectPath, ec);
+                if (ec)
+                {
+                    editorUi_.SetSwitchProjectError("Failed to create project: " + ec.message());
+                    break;
+                }
+                editorUi_.SetSwitchProjectError("");
+                RefreshProjectList();
+                break;
+            }
+            case Action::DeleteProject:
+            {
+                if (modal.selectedProjectIndex < 0 ||
+                    modal.selectedProjectIndex >= static_cast<int>(modal.projectNames.size()))
+                {
+                    editorUi_.SetSwitchProjectError("Select a project to delete.");
+                    break;
+                }
+
+                const std::string projectPath =
+                    modal.projectNames[static_cast<size_t>(modal.selectedProjectIndex)];
+
+                // Destructive operation: confirm before wiping the project.
+                char message[512];
+                std::snprintf(
+                    message, sizeof(message),
+                    "Delete project '%s' and all of its contents?\n\nThis cannot be undone.",
+                    std::filesystem::path(projectPath).filename().string().c_str());
+                const int confirm = MessageBoxA(
+                    MainWindow().GetHandle(), message, "Delete Project", MB_OKCANCEL | MB_ICONWARNING);
+                if (confirm != IDOK)
+                {
+                    break;
+                }
+
+                std::error_code ec;
+                std::filesystem::remove_all(projectPath, ec);
+                if (ec)
+                {
+                    editorUi_.SetSwitchProjectError("Failed to delete project: " + ec.message());
+                    break;
+                }
+                editorUi_.SetSwitchProjectError("");
+                RefreshProjectList();
+                break;
+            }
+            case Action::OpenProject:
+            {
+                if (modal.selectedProjectIndex < 0 ||
+                    modal.selectedProjectIndex >= static_cast<int>(modal.projectNames.size()))
+                {
+                    editorUi_.SetSwitchProjectError("Select a project to open.");
+                    break;
+                }
+
+                // Flush unsaved edits before switching (same protection as the
+                // legacy browser flow).
+                SaveSceneIfChanged();
+                editorUi_.SetSwitchProjectModalOpen(false);
+                initialProjectPath_ = modal.projectNames[static_cast<size_t>(modal.selectedProjectIndex)];
+                sceneManager_.Clear();
+                if (!SelectProjectAndLoadScene())
+                {
+                    // SelectProjectAndLoadScene surfaced the error; reopen the
+                    // modal so the user can pick another project.
+                    editorUi_.SetSwitchProjectModalOpen(true);
+                    RefreshProjectList();
+                }
+                break;
+            }
+            case Action::Cancel:
+            {
+                editorUi_.SetSwitchProjectModalOpen(false);
+                break;
+            }
+            case Action::None:
+            default:
+                break;
         }
     }
 

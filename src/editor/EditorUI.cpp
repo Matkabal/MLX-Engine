@@ -142,9 +142,10 @@ namespace editor
 #if DX11_WITH_IMGUI
         // One-time default layout. Stable IDs; not rebuilt per frame.
         // T4: Dockspace occupies the region between toolbar (top) and status bar (bottom).
-        // Proportions per spec:
-        //   Hierarchy ~20% left, Inspector ~25% right,
-        //   bottom region (Project/Console) reserved via Tools dock (25% height),
+        // Proportions per spec (T5 refined):
+        //   Hierarchy ~20% left, Inspector ~25% right (full height),
+        //   bottom region spanning Hierarchy + Scene View width holding
+        //   Project/Console/Tools as one tab node (25% height),
         //   Scene View central remainder.
         //
         // The dockspace node is created by DockSpace() in BeginFrame() with the
@@ -162,28 +163,29 @@ namespace editor
             viewport->WorkSize.y - kToolbarHeight - kStatusBarHeight);
         ImGui::DockBuilderSetNodeSize(rootNode, dockspaceSize);
 
-        // T5 layout: Project + Hierarchy in the left column (stacked),
-        // Inspector on the right, Console + Tools split across the bottom,
-        // Scene View in the central remainder.
-        // Split: left column (Hierarchy/Project) and right remainder.
+        // T5 layout (refined per ED-01 review):
+        //   Hierarchy ~20% left, Inspector ~25% right (both full height),
+        //   bottom region spanning Hierarchy + Scene View width holding
+        //   Project/Console/Tools as one tab node, Scene View central.
+        // Split: left column (Hierarchy) and right remainder.
         ImGuiID leftId = ImGui::DockBuilderSplitNode(
             rootNode, ImGuiDir_Left, 0.20f, nullptr, &rootNode);
         // Split right remainder: right column (Inspector) and central remainder.
         ImGuiID rightId = ImGui::DockBuilderSplitNode(
             rootNode, ImGuiDir_Right, 0.25f, nullptr, &rootNode);
-        // Split central remainder: bottom row (Console/Tools) and top (Scene View).
+        // Split central remainder: bottom tab row (Project/Console/Tools) and
+        // top (Scene View).
         ImGuiID bottomId = ImGui::DockBuilderSplitNode(
             rootNode, ImGuiDir_Down, 0.25f, nullptr, &rootNode);
-        // Split the bottom row: Console left, Tools right.
-        ImGuiID consoleId = ImGui::DockBuilderSplitNode(
-            bottomId, ImGuiDir_Left, 0.5f, nullptr, &bottomId);
 
         ImGui::DockBuilderDockWindow(kHierarchyWindowName, leftId);
-        ImGui::DockBuilderDockWindow(kProjectWindowName, leftId);
         ImGui::DockBuilderDockWindow(kInspectorWindowName, rightId);
-        ImGui::DockBuilderDockWindow(kToolsWindowName, bottomId);
-        ImGui::DockBuilderDockWindow(kConsoleWindowName, consoleId);
         ImGui::DockBuilderDockWindow(kSceneWindowName, rootNode);
+        // Project/Console/Tools share one bottom node: ImGui creates tab nodes
+        // automatically when windows dock into the same node.
+        ImGui::DockBuilderDockWindow(kProjectWindowName, bottomId);
+        ImGui::DockBuilderDockWindow(kConsoleWindowName, bottomId);
+        ImGui::DockBuilderDockWindow(kToolsWindowName, bottomId);
 
         ImGui::DockBuilderFinish(kDefaultDockspaceId);
         defaultLayoutBuilt_ = true;
@@ -436,6 +438,9 @@ namespace editor
 
         DrawStatusBar();
         DrawNotifications(dtSeconds);
+
+        // T5 refinement: Switch Project ImGui modal (drawn last so it is on top).
+        DrawSwitchProjectModal();
     }
 
     void EditorUI::QueueNotification(const std::string& text, NotificationSeverity severity)
@@ -511,6 +516,11 @@ namespace editor
             if (item("Save Scene"))
             {
                 dispatch(EditorCommand::SaveScene);
+            }
+            ImGui::Separator();
+            if (item("Switch Project"))
+            {
+                dispatch(EditorCommand::SwitchProject);
             }
             ImGui::Separator();
             if (item("Exit"))
@@ -793,6 +803,103 @@ namespace editor
         }
 
         (void)dtSeconds;
+    }
+
+    void EditorUI::DrawSwitchProjectModal()
+    {
+#if DX11_WITH_IMGUI
+        if (!switchProjectModalOpen_)
+        {
+            return;
+        }
+
+        // Themed modal centered on the main viewport. Business logic (scan,
+        // create, delete, open) lives in EditorApplication; the UI only draws
+        // widgets and dispatches requests via the command handler.
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(480.0f, 0.0f), ImGuiCond_Appearing);
+
+        ImGuiWindowFlags modalFlags = ImGuiWindowFlags_NoResize
+            | ImGuiWindowFlags_NoMove
+            | ImGuiWindowFlags_NoCollapse
+            | ImGuiWindowFlags_NoSavedSettings;
+
+        if (ImGui::Begin("Switch Project", nullptr, modalFlags))
+        {
+            ImGui::TextWrapped(
+                "Switching projects will close the current scene. Unsaved "
+                "changes are saved automatically before switching.");
+            ImGui::Spacing();
+
+            // Project list selection.
+            ImGui::Text("Projects:");
+            if (ImGui::BeginListBox("##projectList", ImVec2(-1.0f, 160.0f)))
+            {
+                for (int i = 0; i < static_cast<int>(projectModal_.projectNames.size()); ++i)
+                {
+                    const bool selected = (i == projectModal_.selectedProjectIndex);
+                    if (ImGui::Selectable(projectModal_.projectNames[i].c_str(), selected))
+                    {
+                        projectModal_.selectedProjectIndex = i;
+                    }
+                }
+                ImGui::EndListBox();
+            }
+            if (!projectModal_.projectNames.empty() &&
+                projectModal_.selectedProjectIndex >= static_cast<int>(projectModal_.projectNames.size()))
+            {
+                projectModal_.selectedProjectIndex = -1;
+            }
+
+            ImGui::Spacing();
+
+            // Create project row.
+            ImGui::SetNextItemWidth(220.0f);
+            const bool nameEdited = ImGui::InputText("New project name", projectNameBuffer_, sizeof(projectNameBuffer_));
+            ImGui::SameLine();
+            if (ImGui::Button("Create"))
+            {
+                pendingAction_ = SwitchProjectModalAction::CreateProject;
+            }
+            ImGui::SameLine();
+            const bool hasSelection =
+                projectModal_.selectedProjectIndex >= 0 &&
+                projectModal_.selectedProjectIndex < static_cast<int>(projectModal_.projectNames.size());
+            ImGui::BeginDisabled(!hasSelection);
+            if (ImGui::Button("Delete"))
+            {
+                pendingAction_ = SwitchProjectModalAction::DeleteProject;
+            }
+            ImGui::EndDisabled();
+            (void)nameEdited;
+
+            // Inline error text (empty name, filesystem errors...).
+            if (!modalError_.empty())
+            {
+                ImGui::Spacing();
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.35f, 0.35f, 1.0f));
+                ImGui::TextWrapped("%s", modalError_.c_str());
+                ImGui::PopStyleColor();
+            }
+
+            ImGui::Spacing();
+            ImGui::Separator();
+
+            // Action buttons.
+            ImGui::BeginDisabled(!hasSelection);
+            if (ImGui::Button("Open"))
+            {
+                pendingAction_ = SwitchProjectModalAction::OpenProject;
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel"))
+            {
+                pendingAction_ = SwitchProjectModalAction::Cancel;
+            }
+        }
+        ImGui::End();
+#endif
     }
 
     void EditorUI::HandleKeyboardShortcuts(scene::Scene& scene)

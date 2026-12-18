@@ -38,12 +38,12 @@ namespace editor
     private:
         bool SelectProjectAndLoadScene();
         void InstallImGuiInputHook();
-        void CreateBackButton();
-        void RepositionBackButton();
         void ApplyViewportLayout();
         void DeleteSelectedEntity();
         void HandleEditorCommand(EditorCommand command);
         bool SaveSceneIfChanged(bool force = false);
+        void RefreshProjectList();
+        void ProcessSwitchProjectModalAction();
 
     private:
         core::EngineContext engineContext_{};
@@ -54,7 +54,6 @@ namespace editor
         editor::ViewportController viewport_{};
         editor::EditorUI editorUi_{};
         HINSTANCE instance_ = nullptr;
-        HWND backButton_ = nullptr;
         std::string placementAsset_{};
         std::string lastSavedSceneJson_{};
         float sceneSaveElapsed_ = 0.0f;

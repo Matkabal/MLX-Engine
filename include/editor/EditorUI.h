@@ -3,9 +3,11 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <deque>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "assets/AssetManager.h"
 #include "core/Window.h"
@@ -44,6 +46,7 @@ namespace editor
         FocusSelected,
         ResetLayout,
         About,
+        SwitchProject,
     };
 
     enum class NotificationSeverity
@@ -51,6 +54,17 @@ namespace editor
         Info,
         Warning,
         Error,
+    };
+
+    // Requests queued by the Switch Project modal buttons; consumed once by
+    // EditorApplication after the command handler runs.
+    enum class SwitchProjectModalAction
+    {
+        None,
+        CreateProject,
+        DeleteProject,
+        OpenProject,
+        Cancel,
     };
 
     // Read-only context EditorApplication uses to feed the status bar.
@@ -61,6 +75,14 @@ namespace editor
         std::string sceneName;
         std::string selectedName;
         bool sceneDirty = false;
+    };
+
+    // State of the Switch Project modal list (full project paths; the draw
+    // code shows directory names). Maintained by EditorApplication.
+    struct ProjectModalState
+    {
+        std::vector<std::string> projectNames;
+        int selectedProjectIndex = -1;
     };
 
     using EditorCommandHandler = std::function<void(EditorCommand)>;
@@ -88,6 +110,43 @@ namespace editor
 
         // T4: menu bar / toolbar / status bar / notifications.
         void SetCommandHandler(EditorCommandHandler handler) { commandHandler_ = std::move(handler); }
+
+        // Switch Project modal (File > Switch Project). State lives in
+        // EditorApplication; the UI only draws and dispatches.
+        bool IsSwitchProjectModalOpen() const { return switchProjectModalOpen_; }
+        void SetSwitchProjectModalOpen(bool open)
+        {
+            switchProjectModalOpen_ = open;
+            if (open)
+            {
+                projectNameBuffer_[0] = '\0';
+                modalError_.clear();
+                pendingAction_ = SwitchProjectModalAction::None;
+            }
+        }
+
+        // Read by EditorApplication after the command handler runs (menu item
+        // dispatch or modal button press) to act on the create/delete/open
+        // request. None unless a button was pressed in the modal.
+        SwitchProjectModalAction TakePendingAction()
+        {
+            const SwitchProjectModalAction action = pendingAction_;
+            pendingAction_ = SwitchProjectModalAction::None;
+            return action;
+        }
+
+        // Set inline error text shown inside the modal (e.g. empty project name).
+        void SetSwitchProjectError(const std::string& text) { modalError_ = text; }
+        void SetProjectNameBuffer(const std::string& name)
+        {
+            std::snprintf(projectNameBuffer_, sizeof(projectNameBuffer_), "%s", name.c_str());
+        }
+        std::string ProjectName() const { return projectNameBuffer_; }
+
+        // Project list shown in the modal (full paths). EditorApplication
+        // refreshes it via RefreshProjectList().
+        ProjectModalState& ProjectModal() { return projectModal_; }
+        const ProjectModalState& ProjectModal() const { return projectModal_; }
 #if DX11_WITH_IMGUI
         void SetProjectPanelCallbacks(const ProjectPanelCallbacks& callbacks) { projectCallbacks_ = callbacks; }
 #endif
@@ -103,6 +162,7 @@ namespace editor
         void DrawToolbar();
         void DrawStatusBar();
         void DrawNotifications(float dtSeconds);
+        void DrawSwitchProjectModal();
         void HandleKeyboardShortcuts(scene::Scene& scene);
 
         struct Notification
@@ -136,6 +196,11 @@ namespace editor
         float centralNodeHeight_ = 0.0f;
         bool hasCentralNodeRect_ = false;
         EditorCommandHandler commandHandler_{};
+        bool switchProjectModalOpen_ = false;
+        SwitchProjectModalAction pendingAction_ = SwitchProjectModalAction::None;
+        char projectNameBuffer_[128] = {};
+        std::string modalError_{};
+        ProjectModalState projectModal_{};
 #if DX11_WITH_IMGUI
         std::deque<Notification> notifications_{};
         EditorCommandContext statusBar_{};

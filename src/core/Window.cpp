@@ -169,11 +169,6 @@ namespace core
             {
                 events_->OnCommand(LOWORD(wParam), HIWORD(wParam));
             }
-            if (LOWORD(wParam) == Window::kBackToStartCommandId && events_)
-            {
-                events_->OnBackToStartRequested();
-                return 0;
-            }
             break;
 
         case WM_NOTIFY:
