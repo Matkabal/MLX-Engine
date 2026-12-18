@@ -4,6 +4,7 @@
 bool RunEcsWorldTests();
 bool RunSceneAssetTests();
 bool RunLegacyEcsTests();
+bool RunSceneRepositoryTests();
 
 int main()
 {
@@ -18,6 +19,10 @@ int main()
             return 1;
         }
         if (!RunLegacyEcsTests())
+        {
+            return 1;
+        }
+        if (!RunSceneRepositoryTests())
         {
             return 1;
         }

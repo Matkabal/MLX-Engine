@@ -1,5 +1,6 @@
 #include "assets/SceneRepository.h"
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 
@@ -236,20 +237,128 @@ namespace assets
     bool SceneRepository::SaveScene(const std::string& scenePath, const std::vector<SceneObjectSpec>& objects, std::string* outError)
     {
         LOG_METHOD("SceneRepository", "SaveScene");
+        
+        // REQ-001: Serialize/validate before touching destination
         const std::string jsonText = BuildSceneJson(objects);
-
+        
+        namespace fs = std::filesystem;
+        const fs::path destPath(scenePath);
+        const fs::path parentDir = destPath.parent_path();
+        
+        // REQ-001: Ensure parent directory exists with error checking
         std::error_code ec;
-        std::filesystem::create_directories(std::filesystem::path(scenePath).parent_path(), ec);
-        std::ofstream out(scenePath);
-        if (!out.is_open())
+        fs::create_directories(parentDir, ec);
+        if (ec)
         {
             if (outError)
             {
-                *outError = "Failed to save scene file.";
+                *outError = "Failed to create parent directory for scene file: " + scenePath + " (" + ec.message() + ")";
             }
+            LOG_ERROR("SceneRepository", "SaveScene", "create_directories failed for " + parentDir.string() + ": " + ec.message());
             return false;
         }
-        out << jsonText;
-        return true;
+        
+        // REQ-002: Write to temporary file in same directory/volume
+        // Generate unique temp filename
+        const fs::path tempPath = parentDir / (destPath.stem().string() + ".tmp-" + 
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + 
+            ".json");
+        
+        // Track temp file for cleanup on failure
+        bool tempFileCreated = false;
+        
+        try 
+        {
+            // Open temp file for writing
+            std::ofstream out(tempPath, std::ios::out | std::ios::trunc);
+            if (!out.is_open())
+            {
+                if (outError)
+                {
+                    *outError = "Failed to open temporary scene file: " + tempPath.string();
+                }
+                LOG_ERROR("SceneRepository", "SaveScene", "failed to open temp file: " + tempPath.string());
+                return false;
+            }
+            tempFileCreated = true;
+            
+            // Write content with error checking
+            out << jsonText;
+            if (out.fail() || out.bad())
+            {
+                if (outError)
+                {
+                    *outError = "Failed to write to temporary scene file: " + tempPath.string();
+                }
+                LOG_ERROR("SceneRepository", "SaveScene", "write failed for temp file: " + tempPath.string());
+                out.close();
+                fs::remove(tempPath, ec); // Ignore error on cleanup
+                return false;
+            }
+            
+            // REQ-003: Verify flush
+            out.flush();
+            if (out.fail() || out.bad())
+            {
+                if (outError)
+                {
+                    *outError = "Failed to flush temporary scene file: " + tempPath.string();
+                }
+                LOG_ERROR("SceneRepository", "SaveScene", "flush failed for temp file: " + tempPath.string());
+                out.close();
+                fs::remove(tempPath, ec);
+                return false;
+            }
+            
+            // REQ-003: Verify close
+            out.close();
+            if (out.fail() || out.bad())
+            {
+                if (outError)
+                {
+                    *outError = "Failed to close temporary scene file: " + tempPath.string();
+                }
+                LOG_ERROR("SceneRepository", "SaveScene", "close failed for temp file: " + tempPath.string());
+                fs::remove(tempPath, ec);
+                return false;
+            }
+            
+            // REQ-003: Atomic replace using rename
+            // On Windows, std::filesystem::rename may fail if destination exists
+            // Use rename with error handling; on failure, try remove + rename or report error
+            fs::rename(tempPath, destPath, ec);
+            if (ec)
+            {
+                // If rename failed, try to clean up temp file
+                fs::remove(tempPath, ec);
+                
+                if (outError)
+                {
+                    *outError = "Failed to replace scene file: " + scenePath + " (" + ec.message() + ")";
+                }
+                LOG_ERROR("SceneRepository", "SaveScene", "rename failed from " + tempPath.string() + " to " + destPath.string() + ": " + ec.message());
+                return false;
+            }
+            
+            // Success: temp file is now the destination
+            tempFileCreated = false; // Prevent cleanup in catch block
+            
+            return true;
+        }
+        catch (const std::exception& ex)
+        {
+            // REQ-004: Clean up temp file on any exception
+            if (tempFileCreated)
+            {
+                fs::remove(tempPath, ec);
+            }
+            
+            if (outError)
+            {
+                *outError = std::string("Exception during scene save: ") + ex.what();
+            }
+            LOG_ERROR("SceneRepository", "SaveScene", std::string("exception: ") + ex.what());
+            return false;
+        }
     }
 }

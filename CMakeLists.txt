@@ -195,6 +195,7 @@ add_executable(engine_tests
     tests/ecs_world_tests.cpp
     tests/scene_asset_tests.cpp
     tests/legacy_ecs_tests.cpp
+    tests/scene_repository_tests.cpp
 )
 mlx_target_defaults(engine_tests)
 target_link_libraries(engine_tests PRIVATE mlx_assets mlx_core mlx_ecs mlx_math mlx_reflection mlx_scene)
