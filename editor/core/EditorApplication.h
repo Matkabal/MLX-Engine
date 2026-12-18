@@ -56,6 +56,10 @@ namespace editor
         HINSTANCE instance_ = nullptr;
         std::string placementAsset_{};
         std::string lastSavedSceneJson_{};
+        // Dirty flag: true when the in-memory scene differs from the last
+        // persisted JSON. Set by mutations, cleared only after a confirmed
+        // successful save. Never conflated with the save I/O result.
+        bool sceneDirty_ = false;
         float sceneSaveElapsed_ = 0.0f;
         // True while the last save attempt failed, so the ERROR toast is only
         // queued once per failure episode instead of every save attempt.

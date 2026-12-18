@@ -6,6 +6,7 @@ bool RunSceneAssetTests();
 bool RunLegacyEcsTests();
 bool RunSceneRepositoryTests();
 bool RunSceneLoadValidationTests();
+bool RunDirtyStateTests();
 
 int main()
 {
@@ -28,6 +29,10 @@ int main()
             return 1;
         }
         if (!RunSceneLoadValidationTests())
+        {
+            return 1;
+        }
+        if (!RunDirtyStateTests())
         {
             return 1;
         }

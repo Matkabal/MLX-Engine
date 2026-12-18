@@ -238,7 +238,7 @@ namespace editor
             ctx.scenePath = projectManager_.ActiveScenePath();
             const std::filesystem::path scenePath(ctx.scenePath);
             ctx.sceneName = scenePath.stem().string();
-            ctx.sceneDirty = SaveSceneIfChanged();
+            ctx.sceneDirty = sceneDirty_;
 
             const ecs::Entity selectedEntity = selection_.SelectedEntity();
             if (selectedEntity != ecs::kInvalidEntity)
@@ -342,6 +342,7 @@ namespace editor
 
                 selection_.SetSelectedEntity(scene, duplicated);
                 editorUi_.SetSelectedEntity(duplicated);
+                sceneDirty_ = true;
                 SaveSceneIfChanged();
                 editorUi_.QueueNotification("Object duplicated.", NotificationSeverity::Info);
                 break;
@@ -381,6 +382,7 @@ namespace editor
 
                 selection_.SetSelectedEntity(scene, created);
                 editorUi_.SetSelectedEntity(created);
+                sceneDirty_ = true;
                 SaveSceneIfChanged();
                 editorUi_.QueueNotification(label + " created.", NotificationSeverity::Info);
                 break;
@@ -404,6 +406,7 @@ namespace editor
 
                 selection_.SetSelectedEntity(scene, created);
                 editorUi_.SetSelectedEntity(created);
+                sceneDirty_ = true;
                 SaveSceneIfChanged();
                 editorUi_.QueueNotification("Mesh object created.", NotificationSeverity::Info);
                 break;
@@ -426,6 +429,7 @@ namespace editor
 
                 // Reset only position/rotation/scale; the parent link is kept.
                 transform->local = math::Transform{};
+                sceneDirty_ = true;
                 SaveSceneIfChanged();
                 editorUi_.QueueNotification("Transform reset.", NotificationSeverity::Info);
                 break;
@@ -620,6 +624,7 @@ namespace editor
         }
 
         lastSavedSceneJson_.clear();
+        sceneDirty_ = true;
         sceneSaveElapsed_ = 0.0f;
         SaveSceneIfChanged();
         selection_.Clear();
@@ -822,6 +827,7 @@ namespace editor
 
         selection_.Clear();
         editorUi_.SetSelectedEntity(ecs::kInvalidEntity);
+        sceneDirty_ = true;
         SaveSceneIfChanged();
     }
 
@@ -829,7 +835,7 @@ namespace editor
     {
         const std::string currentJson = assets::SceneRepository::BuildSceneJson(
             sceneManager_.GetScene().ExportSceneObjects());
-        if (!force && currentJson == lastSavedSceneJson_)
+        if (!force && !sceneDirty_)
         {
             return false;
         }
@@ -838,6 +844,7 @@ namespace editor
         if (sceneManager_.SaveScene(projectManager_.ActiveScenePath(), &saveError))
         {
             lastSavedSceneJson_ = std::move(currentJson);
+            sceneDirty_ = false;
             sceneSaveFailed_ = false;
             return true;
         }
