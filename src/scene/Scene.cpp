@@ -74,6 +74,18 @@ namespace scene
         SceneObjectId parentId,
         SceneObjectId preferredId)
     {
+        // Validate the parent BEFORE allocating anything: an unresolvable or
+        // dead parent must never create a dead dependency (REQ-002; the same
+        // rejection semantics as ReparentObject).
+        const ecs::Entity parentEntity = FindEntity(parentId);
+        if (parentId != kInvalidSceneObjectId
+            && (parentEntity == ecs::kInvalidEntity || !entities_.IsAlive(parentEntity)))
+        {
+            LOG_ERROR("Scene", "CreateObject",
+                      "rejected: parent object id is unresolvable or its entity is dead");
+            return kInvalidSceneObjectId;
+        }
+
         const ecs::Entity entity = CreateEntity();
         const SceneObjectId objectId = AllocateObjectId(preferredId);
         RegisterObject(entity, objectId);
@@ -82,8 +94,7 @@ namespace scene
         components_.Add<NameComponent>(entity, NameComponent{name.empty() ? ToTypeName(type) : name});
 
         TransformComponent transform{};
-        const ecs::Entity parentEntity = FindEntity(parentId);
-        if (parentEntity != ecs::kInvalidEntity)
+        if (parentId != kInvalidSceneObjectId)
         {
             transform.parent = parentEntity;
         }

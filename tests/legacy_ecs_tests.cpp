@@ -11,9 +11,15 @@
 // These tests exercise the legacy ecs::EntityManager/ecs::ComponentSystem pair
 // directly — never engine::ecs::World (the two ECS must not be mixed).
 #include <stdexcept>
+#include <string>
 
+#include "core/Logger.h"
 #include "ecs/ComponentSystem.h"
 #include "ecs/EntityManager.h"
+#include "math/transform.h"
+#include "scene/Scene.h"
+#include "scene/components/TransformComponent.h"
+#include "scene/systems/TransformSystem.h"
 
 namespace
 {
@@ -407,6 +413,596 @@ namespace
         Require(components.Has<Position>(a),
                 "TEST-INV: Remove(kInvalidEntity) broke the live entity.");
     }
+
+    // ------------------------------------------------------------------
+    // T8-04 (F-03): hierarchy/transform safety — cycle prevention, live-parent
+    // validation, explicit parent-destroyed policy, world/local correctness
+    // after reparent and deep chains.
+    //
+    // Field 23 invariant: root uses local; child uses local * parent.world
+    // (row-major, row-vector convention); no world depends on a dead entity.
+    // ------------------------------------------------------------------
+
+    math::Mat4 LocalMatrix(math::Vec3 position)
+    {
+        math::Transform t{};
+        t.position = position;
+        return t.ToMatrix();
+    }
+
+    bool Mat4Eq(const math::Mat4& a, const math::Mat4& b)
+    {
+        for (int i = 0; i < 16; ++i)
+        {
+            if (a.m[i] != b.m[i])
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool NearPoint(const math::Mat4& m, float x, float y, float z)
+    {
+        return m.m[12] == x && m.m[13] == y && m.m[14] == z;
+    }
+
+    // Adds a TransformComponent with the given local position and parent.
+    void AddTransform(ecs::ComponentSystem& components, ecs::Entity entity,
+                      math::Vec3 position, ecs::Entity parent = ecs::kInvalidEntity)
+    {
+        scene::TransformComponent t{};
+        t.local.position = position;
+        t.parent = parent;
+        Require(components.Add(entity, t) != nullptr,
+                "T8-04-H: Add(TransformComponent) failed.");
+    }
+
+    bool LogHasLevel(core::LogLevel level)
+    {
+        std::vector<core::LogEntry> entries{};
+        core::Logger::Instance().GetLogRingSnapshot(entries);
+        for (const core::LogEntry& entry : entries)
+        {
+            if (entry.level == level)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool LogMentions(const std::string& needle)
+    {
+        std::vector<core::LogEntry> entries{};
+        core::Logger::Instance().GetLogRingSnapshot(entries);
+        for (const core::LogEntry& entry : entries)
+        {
+            if (entry.message.find(needle) != std::string::npos)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Reproduces the editor scenario: create a parent object with no children
+    // yet, then create a child whose parentId points at that parent.
+    void CreateChildUnder(scene::Scene& scene, scene::SceneObjectId parentId,
+                          const std::string& name, math::Vec3 position)
+    {
+        const scene::SceneObjectId childId = scene.CreateObject(
+            scene::SceneObjectType::Empty, name, parentId);
+        Require(childId != scene::kInvalidSceneObjectId,
+                "T8-04-H: CreateObject(child) failed.");
+        const ecs::Entity childEntity = scene.FindEntity(childId);
+        // CreateObject already attached a TransformComponent (parent set).
+        // ComponentStorage::Add OVERWRITES the existing component, so mutate
+        // the stored one instead of re-adding (a re-add would reset parent
+        // to kInvalidEntity and lose the hierarchy link).
+        scene::TransformComponent* t = scene.Components().Get<scene::TransformComponent>(childEntity);
+        Require(t != nullptr, "T8-04-H: child transform missing after CreateObject.");
+        t->local.position = position;
+    }
+
+    // TEST-001 (root): a TransformComponent without parent has world == local.
+    void TestTransformRootWorld()
+    {
+        ecs::EntityManager manager{};
+        ecs::ComponentSystem components{manager};
+
+        const ecs::Entity root = manager.Create();
+        AddTransform(components, root, math::Vec3{1.0f, 2.0f, 3.0f});
+
+        scene::TransformSystem system{};
+        system.Update(components);
+
+        const auto* t = components.Get<scene::TransformComponent>(root);
+        Require(t != nullptr, "TEST-001: transform missing after Update.");
+        Require(NearPoint(t->world, 1.0f, 2.0f, 3.0f),
+                "TEST-001: root world != local (expected (1,2,3)).");
+    }
+
+    // TEST-002 (parent-child): child world == childLocal * parentWorld.
+    void TestTransformParentChildWorld()
+    {
+        ecs::EntityManager manager{};
+        ecs::ComponentSystem components{manager};
+
+        const ecs::Entity parent = manager.Create();
+        const ecs::Entity child = manager.Create();
+        AddTransform(components, parent, math::Vec3{10.0f, 0.0f, 0.0f});
+        AddTransform(components, child, math::Vec3{0.0f, 2.0f, 0.0f}, parent);
+
+        scene::TransformSystem system{};
+        system.Update(components);
+
+        const auto* tp = components.Get<scene::TransformComponent>(parent);
+        const auto* tc = components.Get<scene::TransformComponent>(child);
+        Require(tp != nullptr && tc != nullptr,
+                "TEST-002: transform missing after Update.");
+        Require(NearPoint(tp->world, 10.0f, 0.0f, 0.0f),
+                "TEST-002: parent world != local.");
+        Require(NearPoint(tc->world, 10.0f, 2.0f, 0.0f),
+                "TEST-002: child world != local * parentWorld (expected (10,2,0)).");
+    }
+
+    // TEST-003 (multi-level): c = a*b*c composition through b.
+    void TestTransformMultiLevelWorld()
+    {
+        ecs::EntityManager manager{};
+        ecs::ComponentSystem components{manager};
+
+        const ecs::Entity a = manager.Create();
+        const ecs::Entity b = manager.Create();
+        const ecs::Entity c = manager.Create();
+        AddTransform(components, a, math::Vec3{1.0f, 0.0f, 0.0f});
+        AddTransform(components, b, math::Vec3{0.0f, 2.0f, 0.0f}, a);
+        AddTransform(components, c, math::Vec3{0.0f, 0.0f, 3.0f}, b);
+
+        scene::TransformSystem system{};
+        system.Update(components);
+
+        const auto* ta = components.Get<scene::TransformComponent>(a);
+        const auto* tb = components.Get<scene::TransformComponent>(b);
+        const auto* tc = components.Get<scene::TransformComponent>(c);
+        Require(ta && tb && tc, "TEST-003: transform missing after Update.");
+        Require(NearPoint(ta->world, 1.0f, 0.0f, 0.0f), "TEST-003: a.world wrong.");
+        Require(NearPoint(tb->world, 1.0f, 2.0f, 0.0f), "TEST-003: b.world wrong.");
+        Require(NearPoint(tc->world, 1.0f, 2.0f, 3.0f), "TEST-003: c.world wrong.");
+    }
+
+    // TEST-004 (self-parent) / TEST-005 (direct cycle): rejected at creation,
+    // reported, and never resolved with a silently inconsistent world.
+    void TestTransformRejectsCyclesAtCreation()
+    {
+        // (a) direct component assignment: a.parent == a.
+        {
+            ecs::EntityManager manager{};
+            ecs::ComponentSystem components{manager};
+            const ecs::Entity a = manager.Create();
+            AddTransform(components, a, math::Vec3{1.0f, 0.0f, 0.0f}, a);
+
+            Require(manager.IsAlive(a) && components.Has<scene::TransformComponent>(a),
+                    "TEST-004: self-parent assignment destroyed the entity.");
+            scene::TransformSystem system{};
+            system.Update(components);
+            const auto* t = components.Get<scene::TransformComponent>(a);
+            Require(t && NearPoint(t->world, 1.0f, 0.0f, 0.0f),
+                    "TEST-004: self-parent node world not local after Update.");
+            Require(LogHasLevel(core::LogLevel::Error),
+                    "TEST-004: self-parent assignment produced no ERROR diagnostic.");
+        }
+
+        // (b) Scene::CreateObject with a valid parentId is accepted (the editor
+        //     scenario: create an object, then a child under it). This pins that
+        //     parent validation never rejects a legitimate parent.
+        {
+            scene::Scene scene{};
+            const scene::SceneObjectId parentId = scene.CreateObject(
+                scene::SceneObjectType::Empty, "Parent");
+            Require(parentId != scene::kInvalidSceneObjectId,
+                    "TEST-004: parent object creation failed.");
+            const scene::SceneObjectId childId = scene.CreateObject(
+                scene::SceneObjectType::Empty, "Child", parentId);
+            Require(childId != scene::kInvalidSceneObjectId,
+                    "TEST-004: CreateObject rejected a valid parent (editor scenario).");
+            const ecs::Entity childEntity = scene.FindEntity(childId);
+            // Do NOT re-add a TransformComponent: ComponentStorage::Add
+            // OVERWRITES the existing one (which already carries the parent),
+            // so a re-add would reset parent to kInvalidEntity.
+            Require(scene.Components().Get<scene::TransformComponent>(childEntity) != nullptr,
+                    "TEST-004: child transform missing after CreateObject.");
+            scene.Update();
+            const auto* tc = scene.Components().Get<scene::TransformComponent>(childEntity);
+            Require(tc != nullptr && tc->parent == scene.FindEntity(parentId),
+                    "TEST-004: valid parent link lost after Update.");
+            Require(NearPoint(tc->world, 0.0f, 0.0f, 0.0f),
+                    "TEST-004: valid child world != local * parentWorld.");
+        }
+
+        // (c) Scene::CreateObject with a parentId that resolves to a dead
+        //     entity is rejected with an ERROR diagnostic (no dead dependency).
+        {
+            scene::Scene scene{};
+            core::Logger::Instance().Clear();
+            const scene::SceneObjectId parentId = scene.CreateObject(
+                scene::SceneObjectType::Empty, "Parent");
+            Require(parentId != scene::kInvalidSceneObjectId,
+                    "TEST-004: parent object creation failed.");
+            const ecs::Entity parentEntity = scene.FindEntity(parentId);
+            Require(scene.Entities().Destroy(parentEntity),
+                    "TEST-004: Destroy(parentEntity) failed.");
+            Require(!scene.Entities().IsAlive(parentEntity),
+                    "TEST-004: parent entity still alive.");
+            const bool accepted = scene.CreateObject(
+                scene::SceneObjectType::Empty, "Child", parentId) != scene::kInvalidSceneObjectId;
+            Require(!accepted,
+                    "TEST-004: CreateObject accepted a dead parentId.");
+            Require(LogHasLevel(core::LogLevel::Error),
+                    "TEST-004: CreateObject(dead parent) produced no ERROR diagnostic.");
+        }
+
+        // (d) direct cycle a -> b -> a via component assignment.
+        {
+            ecs::EntityManager manager{};
+            ecs::ComponentSystem components{manager};
+            core::Logger::Instance().Clear();
+            const ecs::Entity a = manager.Create();
+            const ecs::Entity b = manager.Create();
+            AddTransform(components, a, math::Vec3{1.0f, 0.0f, 0.0f});
+            AddTransform(components, b, math::Vec3{0.0f, 2.0f, 0.0f}, a);
+            AddTransform(components, a, math::Vec3{1.0f, 0.0f, 0.0f}, b); // a.parent = b -> cycle
+
+            Require(manager.IsAlive(a) && manager.IsAlive(b),
+                    "TEST-005: cycle assignment destroyed entities.");
+            Require(components.Has<scene::TransformComponent>(a)
+                        && components.Has<scene::TransformComponent>(b),
+                    "TEST-005: cycle assignment dropped a component.");
+            scene::TransformSystem system{};
+            system.Update(components);
+
+            Require(LogHasLevel(core::LogLevel::Error),
+                    "TEST-005: indirect cycle produced no ERROR diagnostic.");
+            Require(LogMentions("cycle"),
+                    "TEST-005: ERROR diagnostic does not mention 'cycle'.");
+            const auto* ta = components.Get<scene::TransformComponent>(a);
+            const auto* tb = components.Get<scene::TransformComponent>(b);
+            Require(ta && tb, "TEST-005: transform missing after Update.");
+            Require(ta->parent == b && tb->parent == a,
+                    "TEST-005: cycle reference was silently rewritten.");
+            Require(Mat4Eq(ta->world, ta->local.ToMatrix()) && Mat4Eq(tb->world, tb->local.ToMatrix()),
+                    "TEST-005: cycle members must have deterministic local world (no stale composition).");
+        }
+    }
+
+    // TEST-006 (indirect cycle, defensive): a cycle created by raw component
+    // mutation must be reported by the update and resolved deterministically.
+    void TestTransformDetectsCycleInUpdate()
+    {
+        ecs::EntityManager manager{};
+        ecs::ComponentSystem components{manager};
+        core::Logger::Instance().Clear();
+
+        const ecs::Entity a = manager.Create();
+        const ecs::Entity b = manager.Create();
+        AddTransform(components, a, math::Vec3{1.0f, 0.0f, 0.0f});
+        AddTransform(components, b, math::Vec3{0.0f, 2.0f, 0.0f}, a);
+        AddTransform(components, a, math::Vec3{1.0f, 0.0f, 0.0f}, b); // a.parent = b -> cycle
+
+        scene::TransformSystem system{};
+        system.Update(components);
+
+        const auto* ta = components.Get<scene::TransformComponent>(a);
+        const auto* tb = components.Get<scene::TransformComponent>(b);
+        Require(ta && tb, "TEST-006: transform missing after Update.");
+        Require(ta->parent == b && tb->parent == a,
+                "TEST-006: cycle reference was silently rewritten.");
+        Require(Mat4Eq(ta->world, ta->local.ToMatrix()) && Mat4Eq(tb->world, tb->local.ToMatrix()),
+                "TEST-006: cycle members must have deterministic local world (no stale composition).");
+        Require(LogHasLevel(core::LogLevel::Error),
+                "TEST-006: update cycle produced no ERROR diagnostic.");
+        Require(LogMentions("cycle"),
+                "TEST-006: ERROR diagnostic does not mention 'cycle'.");
+    }
+
+    // TEST-007 (parent destroyed): the explicit policy is "orphans become
+    // roots" — the child keeps its local transform and never depends on the
+    // dead parent.
+    void TestTransformParentDestroyedPolicy()
+    {
+        // (a) Scene::DestroyEntity — documented orphan policy.
+        scene::Scene scene{};
+        const scene::SceneObjectId parentId = scene.CreateObject(
+            scene::SceneObjectType::Empty, "Parent");
+        const scene::SceneObjectId childId = scene.CreateObject(
+            scene::SceneObjectType::Empty, "Child", parentId);
+        const ecs::Entity parentEntity = scene.FindEntity(parentId);
+        const ecs::Entity childEntity = scene.FindEntity(childId);
+        auto* parentTransform = scene.Components().Get<scene::TransformComponent>(parentEntity);
+        auto* childTransform = scene.Components().Get<scene::TransformComponent>(childEntity);
+        Require(parentTransform && childTransform,
+                "TEST-007: transforms missing after CreateObject.");
+        parentTransform->local.position = math::Vec3{5.0f, 0.0f, 0.0f};
+        childTransform->local.position = math::Vec3{0.0f, 1.0f, 0.0f};
+
+        Require(scene.DestroyEntity(parentEntity),
+                "TEST-007: DestroyEntity(parent) failed.");
+        Require(!scene.Entities().IsAlive(parentEntity),
+                "TEST-007: parent still alive after DestroyEntity.");
+        // Re-fetch after DestroyEntity: OnEntityDestroyed may swap-and-pop
+        // storage, invalidating the pre-destroy pointer (UB read otherwise).
+        auto* childTransformAfter = scene.Components().Get<scene::TransformComponent>(childEntity);
+        Require(childTransformAfter != nullptr,
+                "TEST-007: child transform lost after parent destroyed.");
+        Require(childTransformAfter->parent == ecs::kInvalidEntity,
+                "TEST-007: orphaned child was not re-parented to kInvalidEntity.");
+
+        scene.Update();
+        const auto* tc = scene.Components().Get<scene::TransformComponent>(childEntity);
+        Require(tc && NearPoint(tc->world, 0.0f, 1.0f, 0.0f),
+                "TEST-007: orphan world != local after parent destroyed (policy: orphan becomes root).");
+        Require(scene.Entities().IsAlive(childEntity),
+                "TEST-007: child was destroyed together with its parent.");
+
+        // (b) raw legacy path — a stale parent reference must be reported and
+        //     the child must fall back to its local matrix (no dead dependency).
+        ecs::EntityManager manager{};
+        ecs::ComponentSystem components{manager};
+        core::Logger::Instance().Clear();
+        const ecs::Entity parent = manager.Create();
+        const ecs::Entity child = manager.Create();
+        AddTransform(components, parent, math::Vec3{1.0f, 0.0f, 0.0f});
+        AddTransform(components, child, math::Vec3{0.0f, 2.0f, 0.0f}, parent);
+        Require(manager.Destroy(parent), "TEST-007: manager.Destroy(parent) failed.");
+
+        scene::TransformSystem system{};
+        system.Update(components);
+        const auto* tcRaw = components.Get<scene::TransformComponent>(child);
+        Require(tcRaw && NearPoint(tcRaw->world, 0.0f, 2.0f, 0.0f),
+                "TEST-007: raw stale-parent child world != local (no dead dependency).");
+        Require(LogHasLevel(core::LogLevel::Error),
+                "TEST-007: destroyed parent reference produced no ERROR diagnostic.");
+    }
+
+    // TEST-008 (stale reference): a parent handle whose index was reused by a
+    // newer entity must NOT resolve to the new entity's component.
+    void TestTransformStaleParentReference()
+    {
+        ecs::EntityManager manager{};
+        ecs::ComponentSystem components{manager};
+        core::Logger::Instance().Clear();
+
+        const ecs::Entity a = manager.Create();
+        const ecs::Entity b = manager.Create();
+        const ecs::Entity c = manager.Create();
+        AddTransform(components, a, math::Vec3{1.0f, 0.0f, 0.0f});
+        AddTransform(components, b, math::Vec3{0.0f, 2.0f, 0.0f});
+        AddTransform(components, c, math::Vec3{0.0f, 0.0f, 3.0f});
+
+        Require(manager.Destroy(b), "TEST-008: Destroy(b) failed.");
+        const ecs::Entity reused = manager.Create(); // reuses b's index, new generation
+        Require(ecs::GetEntityIndex(reused) == ecs::GetEntityIndex(b),
+                "TEST-008: index was not reused.");
+        AddTransform(components, reused, math::Vec3{7.0f, 0.0f, 0.0f});
+
+        // Stale handle (b's old generation) pointing at the reused index.
+        const ecs::Entity stale = ecs::MakeEntity(ecs::GetEntityIndex(b), 1u);
+        scene::TransformComponent tc{};
+        tc.local.position = math::Vec3{0.0f, 0.0f, 5.0f};
+        tc.parent = stale;
+        Require(components.Add(c, tc) != nullptr, "TEST-008: Add(c) failed.");
+
+        scene::TransformSystem system{};
+        system.Update(components);
+
+        const auto* tr = components.Get<scene::TransformComponent>(reused);
+        const auto* tC = components.Get<scene::TransformComponent>(c);
+        Require(tr && tC, "TEST-008: transform missing after Update.");
+        Require(tr->parent == ecs::kInvalidEntity,
+                "TEST-008: stale parent reference was silently rewritten.");
+        Require(NearPoint(tC->world, 0.0f, 0.0f, 5.0f),
+                "TEST-008: stale-parent child world != local (must not depend on reused entity).");
+        Require(LogHasLevel(core::LogLevel::Error),
+                "TEST-008: stale parent reference produced no ERROR diagnostic.");
+    }
+
+    // TEST-009 (reparent): worlds are correct after a reparent within the same
+    // frame; ReparentObject validates live parents and rejects cycles.
+    void TestTransformReparentWorlds()
+    {
+        scene::Scene scene{};
+        const scene::SceneObjectId rootId = scene.CreateObject(
+            scene::SceneObjectType::Empty, "Root");
+        const scene::SceneObjectId childId = scene.CreateObject(
+            scene::SceneObjectType::Empty, "Child");
+        const scene::SceneObjectId grandId = scene.CreateObject(
+            scene::SceneObjectType::Empty, "Grand");
+        Require(rootId != scene::kInvalidSceneObjectId && childId != scene::kInvalidSceneObjectId
+                    && grandId != scene::kInvalidSceneObjectId,
+                "TEST-009: object creation failed.");
+
+        const ecs::Entity rootEntity = scene.FindEntity(rootId);
+        const ecs::Entity childEntity = scene.FindEntity(childId);
+        const ecs::Entity grandEntity = scene.FindEntity(grandId);
+        auto* rootTransform = scene.Components().Get<scene::TransformComponent>(rootEntity);
+        auto* childTransform = scene.Components().Get<scene::TransformComponent>(childEntity);
+        auto* grandTransform = scene.Components().Get<scene::TransformComponent>(grandEntity);
+        Require(rootTransform && childTransform && grandTransform,
+                "TEST-009: transforms missing.");
+        rootTransform->local.position = math::Vec3{10.0f, 0.0f, 0.0f};
+        childTransform->local.position = math::Vec3{0.0f, 2.0f, 0.0f};
+        grandTransform->local.position = math::Vec3{0.0f, 0.0f, 3.0f};
+
+        // (a) root -> child: grand becomes child of root (same frame).
+        Require(scene.ReparentObject(grandId, rootId),
+                "TEST-009: ReparentObject(grand, root) rejected.");
+        scene.Update();
+        const auto* tRoot = scene.Components().Get<scene::TransformComponent>(rootEntity);
+        const auto* tGrand = scene.Components().Get<scene::TransformComponent>(grandEntity);
+        Require(tRoot && tGrand, "TEST-009: transforms missing after Update.");
+        Require(NearPoint(tRoot->world, 10.0f, 0.0f, 0.0f),
+                "TEST-009: root world wrong.");
+        Require(NearPoint(tGrand->world, 10.0f, 0.0f, 3.0f),
+                "TEST-009: grand world != rootWorld after reparent (expected (10,0,3)).");
+
+        // (b) root -> invalid: grand becomes a root again.
+        Require(scene.ReparentObject(grandId, scene::kInvalidSceneObjectId),
+                "TEST-009: ReparentObject(grand, invalid) rejected.");
+        scene.Update();
+        Require(NearPoint(tGrand->world, 0.0f, 0.0f, 3.0f),
+                "TEST-009: grand world != local after reparent to root.");
+
+        // (c) cycle rejection: self-parent and indirect cycles are refused.
+        Require(!scene.ReparentObject(grandId, grandId),
+                "TEST-009: ReparentObject(grand, grand) accepted.");
+        // Indirect cycle: root -> child (child is root), then child -> root
+        // would close a cycle root <-> child.
+        Require(scene.ReparentObject(childId, rootId),
+                "TEST-009: ReparentObject(child, root) rejected.");
+        Require(!scene.ReparentObject(rootId, childId),
+                "TEST-009: ReparentObject(root, child) accepted (indirect cycle).");
+
+        // (d) parent destroyed while child attached: orphan policy applies.
+        // Rebuild: root -> child -> grand; destroy child; grand becomes root.
+        Require(scene.ReparentObject(grandId, childId),
+                "TEST-009: ReparentObject(grand, child) rejected.");
+        scene.Update();
+        const auto* tChild = scene.Components().Get<scene::TransformComponent>(childEntity);
+        const auto* tGrand2 = scene.Components().Get<scene::TransformComponent>(grandEntity);
+        Require(tChild && tGrand2, "TEST-009: transforms missing after reparent.");
+        Require(NearPoint(tGrand2->world, 10.0f, 2.0f, 3.0f),
+                "TEST-009: grand world wrong under child (expected (10,2,3)).");
+        Require(scene.DestroyEntity(childEntity),
+                "TEST-009: DestroyEntity(child) failed.");
+        Require(scene.Components().Get<scene::TransformComponent>(grandEntity)
+                    ->parent == ecs::kInvalidEntity,
+                "TEST-009: orphaned grand was not re-parented.");
+        scene.Update();
+        // Re-fetch after DestroyEntity: storage may swap-and-pop, invalidating
+        // the pre-destroy pointer (UB read otherwise).
+        const auto* tGrandFinal = scene.Components().Get<scene::TransformComponent>(grandEntity);
+        Require(tGrandFinal != nullptr,
+                "TEST-009: grand transform lost after parent destroyed.");
+        Require(NearPoint(tGrandFinal->world, 0.0f, 0.0f, 3.0f),
+                "TEST-009: grand world != local after parent destroyed.");
+    }
+
+    // TEST-010 (depth/composition): a deep chain composes correctly with
+    // no unsafe recursion (field 21: iterative DFS justified by this depth
+    // test), and rotation/scale compose through the chain.
+    void TestTransformDeepChain()
+    {
+        ecs::EntityManager manager{};
+        ecs::ComponentSystem components{manager};
+        core::Logger::Instance().Clear();
+
+        constexpr int kDepth = 2000;
+        ecs::Entity previous = ecs::kInvalidEntity;
+        for (int i = 0; i < kDepth; ++i)
+        {
+            const ecs::Entity e = manager.Create();
+            Require(e != ecs::kInvalidEntity, "TEST-010: Create failed.");
+            // Distinct translation per node: exact accumulation gives world
+            // m[12] == i+1 (row-vector: translation accumulates additively).
+            AddTransform(components, e, math::Vec3{1.0f, 0.0f, 0.0f}, previous);
+            previous = e;
+        }
+
+        scene::TransformSystem system{};
+        system.Update(components); // must terminate — no stack overflow
+
+        // Verify the composition along the chain by walking parents (no recursion).
+        // Starting from the deepest node (index kDepth-1): each parent hop is
+        // one level up the chain. At depth d (d hops from the deepest node) the
+        // node is chain[kDepth-1-d] and its world translation is the sum of the
+        // first kDepth-d local translations — each (1,0,0), so m[12] ==
+        // kDepth-d (row-vector: translation accumulates additively).
+        ecs::Entity cursor = previous;
+        int steps = 0;
+        while (cursor != ecs::kInvalidEntity)
+        {
+            const auto* t = components.Get<scene::TransformComponent>(cursor);
+            Require(t != nullptr, "TEST-010: transform missing while walking chain.");
+            Require(t->world.m[12] == static_cast<float>(kDepth - steps)
+                        && t->world.m[13] == 0.0f && t->world.m[14] == 0.0f,
+                    "TEST-010: chain world translation != accumulated sum (expected (kDepth-d, 0, 0)).");
+            cursor = t->parent;
+            ++steps;
+        }
+        Require(steps == kDepth, "TEST-010: chain length mismatch.");
+        Require(!LogHasLevel(core::LogLevel::Error),
+                "TEST-010: valid deep chain produced ERROR diagnostics.");
+
+        // Rotation composition through a 3-node chain (exact float equality:
+        // the implementation composes world = Multiply(local, parentWorld)).
+        {
+            ecs::EntityManager m2{};
+            ecs::ComponentSystem c2{m2};
+            core::Logger::Instance().Clear();
+            ecs::Entity chain[3];
+            math::Transform locals[3]{};
+            locals[0].position = math::Vec3{1.0f, 2.0f, 3.0f};
+            locals[0].rotationRadians = math::Vec3{0.0f, 0.7f, 0.0f};
+            locals[1].position = math::Vec3{4.0f, 5.0f, 6.0f};
+            locals[1].rotationRadians = math::Vec3{0.3f, 0.0f, 0.0f};
+            locals[2].position = math::Vec3{7.0f, 8.0f, 9.0f};
+            locals[2].scale = math::Vec3{2.0f, 2.0f, 2.0f};
+            for (int i = 0; i < 3; ++i)
+            {
+                chain[i] = m2.Create();
+                scene::TransformComponent t{};
+                t.local = locals[i];
+                t.parent = (i == 0) ? ecs::kInvalidEntity : chain[i - 1];
+                Require(c2.Add(chain[i], t) != nullptr, "TEST-010: Add failed.");
+            }
+            scene::TransformSystem s2{};
+            s2.Update(c2);
+            const auto* t0 = c2.Get<scene::TransformComponent>(chain[0]);
+            const auto* t1 = c2.Get<scene::TransformComponent>(chain[1]);
+            const auto* t2 = c2.Get<scene::TransformComponent>(chain[2]);
+            Require(t0 && t1 && t2, "TEST-010: transforms missing after Update.");
+            Require(Mat4Eq(t0->world, locals[0].ToMatrix()),
+                    "TEST-010: chain base world != local.");
+            Require(Mat4Eq(t1->world, math::Multiply(locals[1].ToMatrix(), t0->world)),
+                    "TEST-010: chain mid composition mismatch.");
+            Require(Mat4Eq(t2->world, math::Multiply(locals[2].ToMatrix(), t1->world)),
+                    "TEST-010: chain top composition mismatch (rotation/scale compose through chain).");
+            Require(!LogHasLevel(core::LogLevel::Error),
+                    "TEST-010: valid rotation chain produced ERROR diagnostics.");
+        }
+    }
+
+    // Clear + id reuse: after Clear(), a fresh Scene works and does not depend
+    // on destroyed state.
+    void TestTransformClearAndReusedId()
+    {
+        scene::Scene scene{};
+        const scene::SceneObjectId firstId = scene.CreateObject(
+            scene::SceneObjectType::Empty, "First");
+        const scene::SceneObjectId secondId = scene.CreateObject(
+            scene::SceneObjectType::Empty, "Second");
+        Require(scene.DestroyObject(secondId), "TEST-CLEAR: DestroyObject failed.");
+
+        scene.Clear();
+
+        // Id reuse: the same preferred id is available again after Clear.
+        // Checked first (before any other object occupies firstId).
+        const scene::SceneObjectId reusedId = scene.CreateObject(
+            scene::SceneObjectType::Empty, "Reused", scene::kInvalidSceneObjectId, firstId);
+        Require(reusedId == firstId,
+                "TEST-CLEAR: preferred id was not reused after Clear.");
+
+        const scene::SceneObjectId freshId = scene.CreateObject(
+            scene::SceneObjectType::Empty, "Fresh");
+        Require(freshId != scene::kInvalidSceneObjectId,
+                "TEST-CLEAR: CreateObject after Clear failed.");
+        scene.Update();
+        const ecs::Entity freshEntity = scene.FindEntity(freshId);
+        const auto* t = scene.Components().Get<scene::TransformComponent>(freshEntity);
+        Require(t && NearPoint(t->world, 0.0f, 0.0f, 0.0f),
+                "TEST-CLEAR: fresh object world != local after Clear + Update.");
+    }
 }
 
 bool RunLegacyEcsTests()
@@ -421,6 +1017,18 @@ bool RunLegacyEcsTests()
     TestValidEntityPreserved();    // TEST-009
     TestGenerationWrapPolicy();    // REQ-004 (wrap policy pinned)
     TestInvalidEntityNeverHasComponent(); // invariant field 23
+
+    // T8-04 (F-03/F-04): hierarchy/transform safety.
+    TestTransformRootWorld();            // TEST-001 (root world == local)
+    TestTransformParentChildWorld();     // TEST-002 (child world == local * parentWorld)
+    TestTransformMultiLevelWorld();      // TEST-003 (multi-level composition)
+    TestTransformRejectsCyclesAtCreation(); // TEST-004/005 (self/direct cycle refused)
+    TestTransformDetectsCycleInUpdate(); // TEST-006 (raw cycle defensive)
+    TestTransformParentDestroyedPolicy(); // TEST-007 (parent destroyed: orphan policy)
+    TestTransformStaleParentReference(); // TEST-008 (stale parent reference)
+    TestTransformReparentWorlds();       // TEST-009 (reparent worlds + cycle rejection)
+    TestTransformDeepChain();            // TEST-010 (deep chain, no unsafe recursion)
+    TestTransformClearAndReusedId();     // TEST-CLEAR (Clear + id reuse)
 
     return true;
 }
