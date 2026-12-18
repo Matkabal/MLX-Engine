@@ -14,7 +14,7 @@ files + handoffs are the working records.
 | ED-01-T4 | Menu bar / toolbar / status bar / notifications | COMPLETED (2026-12-16) — graphical validation pending | handoffs/ED-01-T4.md |
 | ED-01-T5 | Dockable panels Project/Hierarchy/Inspector/Console (+ Logger sink) | COMPLETED (2026-12-18) — build + tests pass; graphical validation confirmed on Windows | handoffs/ED-01-T5.md |
 | ED-01-T6 | Layout persistence (config path) + Reset Layout + recovery + default-layout/font/theme refinement | COMPLETED (2026-12-18) — build + native tests + T6 harness 20/20 + geometry probe 15/15 pass; graphical/Wine smoke = pending gate | handoffs/ED-01-T6.md |
-| ED-01-T7 | Verification (native tests, MinGW build, Wine smoke) + final report | NOT_STARTED | handoffs/ED-01-T7.md |
+| ED-01-T7 | Verification (native tests, MinGW build, Wine smoke) + final report | COMPLETED (2026-12-18) — all validations pass, v11 deployed | handoffs/ED-01-T7.md |
 
 ## Rules
 - One task in progress at a time; handoff created BEFORE substantial work of a task and
@@ -27,4 +27,4 @@ files + handoffs are the working records.
 - Build artifacts copied to Windows desktop per user workflow (AGENTS.md convention).
 
 ## Current milestone
-T6 completed + refined (2026-12-18): ini persistence under %LOCALAPPDATA%/MLX/Engine/editor_layout.ini, corrupt-ini recovery, Reset Layout rewrite; then default-layout fix (bottom tab region spans full width under Hierarchy+Scene, Inspector right full-height), DejaVu Sans font vendored, theme polish. MinGW build + native tests pass; T6 harness 20/20 + geometry probe 15/15 pass; deployed exe + font current (hash-verified). Uncommitted diff pending user approval for commit. Graphical/Wine smoke = pending gate (no X server). Next: ED-01-T7 (final verification) or user-directed follow-up.
+**T7 completed** (2026-12-18): comprehensive verification sweep of T1–T6 deliverables. Native tests pass (exit 0), MinGW clean build 69/69 steps zero warnings, Wine smoke editor stable 26k frames / 155s zero errors + runtime stable 30s zero errors, T6 refinements re-validated (ini harness 20/20, geometry probe 15/15), runtime independence confirmed, engine/editor boundary respected, build marker bumped to v11 T7-verification-complete, deployed to Windows desktop (hash-verified). Graphical validation = PENDING GATE (requires Windows + real X server). Next: user-directed follow-up or ED-01 closure.
