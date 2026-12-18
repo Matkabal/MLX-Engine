@@ -113,6 +113,13 @@ namespace editor
         // Switch Project (ImGui modal); the modal is opened on demand below.
         editorUi_.SetCommandHandler([this](EditorCommand command) { HandleEditorCommand(command); });
 
+        // T8-07: Wire Inspector dirty callback to mark scene as dirty when
+        // any component is modified via Inspector UI (position, rotation,
+        // scale, camera, light, mesh, material, name, or component add/remove).
+        editorUi_.GetInspectorPanel().SetDirtyCallback([this]() {
+            sceneDirty_ = true;
+        });
+
         // Project panel callbacks.
         {
             ProjectPanelCallbacks callbacks;
@@ -525,7 +532,13 @@ namespace editor
 
     void EditorApplication::OnReturnToProjectBrowser()
     {
-        SaveSceneIfChanged();
+        // T8-08: REQ-002 — Abort if save fails; preserve current project.
+        if (sceneDirty_ && !SaveSceneIfChanged(true))
+        {
+            // Save failed; user can retry via menu or cancel.
+            return;
+        }
+
         if (!SelectProjectAndLoadScene())
         {
             return;
@@ -624,9 +637,10 @@ namespace editor
         }
 
         lastSavedSceneJson_.clear();
-        sceneDirty_ = true;
+        // T8-07: Scene is clean after successful load (contract field 23:
+        // "Cena recém-carregada limpa"). Dirty flag will be set by mutations.
+        sceneDirty_ = false;
         sceneSaveElapsed_ = 0.0f;
-        SaveSceneIfChanged();
         selection_.Clear();
         editorUi_.SetSelectedEntity(ecs::kInvalidEntity);
         return true;
@@ -792,12 +806,52 @@ namespace editor
                     break;
                 }
 
-                // Flush unsaved edits before switching (same protection as the
-                // legacy browser flow).
-                SaveSceneIfChanged();
+                const std::string projectPath = modal.projectNames[static_cast<size_t>(modal.selectedProjectIndex)];
+                
+                // T8-08: REQ-002 — Abort switch if save fails.
+                // SaveSceneIfChanged returns false on failure; preserve old project.
+                if (sceneDirty_ && !SaveSceneIfChanged(true))
+                {
+                    // Save failed; modal stays open, user can retry or cancel.
+                    break;
+                }
+                
+                // T8-08: REQ-003 — Validate destination project/scene in staging.
+                // Do NOT clear or modify current state until validation passes.
+                
+                // Phase 1: Validate project directory exists
+                std::error_code ec;
+                if (!std::filesystem::exists(projectPath, ec) || !std::filesystem::is_directory(projectPath, ec))
+                {
+                    editorUi_.SetSwitchProjectError("Project directory does not exist: " + projectPath);
+                    break;
+                }
+                
+                // Phase 2: Validate scene file can be loaded (staging load)
+                // EnsureDefaultScene will create scenes/ dir if needed
+                core::ProjectManager stagingProject;
+                std::string sceneError;
+                if (!stagingProject.OpenProject(projectPath, &sceneError))
+                {
+                    editorUi_.SetSwitchProjectError("Failed to open project: " + sceneError);
+                    break;
+                }
+                
+                // Phase 3: Validate scene file exists and is loadable
+                const std::string scenePath = stagingProject.ActiveScenePath();
+                std::vector<assets::SceneObjectSpec> stagingObjects;
+                if (!assets::SceneRepository::LoadScene(scenePath, stagingObjects, &sceneError))
+                {
+                    editorUi_.SetSwitchProjectError("Failed to load scene: " + sceneError);
+                    break;
+                }
+                
+                // All validation passed — safe to commit.
+                // T8-08: REQ-005 — Apply selection/assets/status/modal after commit.
                 editorUi_.SetSwitchProjectModalOpen(false);
-                initialProjectPath_ = modal.projectNames[static_cast<size_t>(modal.selectedProjectIndex)];
+                initialProjectPath_ = projectPath;
                 sceneManager_.Clear();
+                
                 if (!SelectProjectAndLoadScene())
                 {
                     // SelectProjectAndLoadScene surfaced the error; reopen the

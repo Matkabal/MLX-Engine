@@ -7,6 +7,7 @@ bool RunLegacyEcsTests();
 bool RunSceneRepositoryTests();
 bool RunSceneLoadValidationTests();
 bool RunDirtyStateTests();
+bool RunProjectSwitchTests();
 
 int main()
 {
@@ -33,6 +34,10 @@ int main()
             return 1;
         }
         if (!RunDirtyStateTests())
+        {
+            return 1;
+        }
+        if (!RunProjectSwitchTests())
         {
             return 1;
         }

@@ -47,20 +47,24 @@ namespace editor
             if (ImGui::InputText("Name", nameBuffer, sizeof(nameBuffer)))
             {
                 name->value = nameBuffer;
+                if (dirtyCallback_) dirtyCallback_();
             }
         }
         else if (ImGui::Button("Add NameComponent"))
         {
             scene.Components().Add<scene::NameComponent>(selectedEntity, scene::NameComponent{"Entity"});
+            if (dirtyCallback_) dirtyCallback_();
         }
 
         if (auto* transform = scene.Components().Get<scene::TransformComponent>(selectedEntity))
         {
             if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen))
             {
-                ImGui::DragFloat3("Position", &transform->local.position.x, 0.05f);
-                ImGui::DragFloat3("Rotation", &transform->local.rotationRadians.x, 0.02f);
-                ImGui::DragFloat3("Scale", &transform->local.scale.x, 0.02f);
+                bool changed = false;
+                if (ImGui::DragFloat3("Position", &transform->local.position.x, 0.05f)) changed = true;
+                if (ImGui::DragFloat3("Rotation", &transform->local.rotationRadians.x, 0.02f)) changed = true;
+                if (ImGui::DragFloat3("Scale", &transform->local.scale.x, 0.02f)) changed = true;
+                if (changed && dirtyCallback_) dirtyCallback_();
             }
         }
 
@@ -68,10 +72,12 @@ namespace editor
         {
             if (ImGui::CollapsingHeader("CameraComponent", ImGuiTreeNodeFlags_DefaultOpen))
             {
-                ImGui::DragFloat("FOV", &camera->fovRadians, 0.01f, 0.2f, 2.6f);
-                ImGui::DragFloat("Near", &camera->nearPlane, 0.01f, 0.01f, 10.0f);
-                ImGui::DragFloat("Far", &camera->farPlane, 1.0f, 1.0f, 5000.0f);
-                ImGui::Checkbox("Primary", &camera->primary);
+                bool changed = false;
+                if (ImGui::DragFloat("FOV", &camera->fovRadians, 0.01f, 0.2f, 2.6f)) changed = true;
+                if (ImGui::DragFloat("Near", &camera->nearPlane, 0.01f, 0.01f, 10.0f)) changed = true;
+                if (ImGui::DragFloat("Far", &camera->farPlane, 1.0f, 1.0f, 5000.0f)) changed = true;
+                if (ImGui::Checkbox("Primary", &camera->primary)) changed = true;
+                if (changed && dirtyCallback_) dirtyCallback_();
             }
         }
 
@@ -79,14 +85,17 @@ namespace editor
         {
             if (ImGui::CollapsingHeader("LightComponent", ImGuiTreeNodeFlags_DefaultOpen))
             {
+                bool changed = false;
                 int type = static_cast<int>(light->type);
                 if (ImGui::Combo("Type", &type, "Directional\0Point\0"))
                 {
                     light->type = static_cast<scene::LightType>(type);
+                    changed = true;
                 }
-                ImGui::ColorEdit3("Color", &light->color.x);
-                ImGui::DragFloat("Intensity", &light->intensity, 0.05f, 0.0f, 100.0f);
-                ImGui::DragFloat("Range", &light->range, 0.1f, 0.1f, 1000.0f);
+                if (ImGui::ColorEdit3("Color", &light->color.x)) changed = true;
+                if (ImGui::DragFloat("Intensity", &light->intensity, 0.05f, 0.0f, 100.0f)) changed = true;
+                if (ImGui::DragFloat("Range", &light->range, 0.1f, 0.1f, 1000.0f)) changed = true;
+                if (changed && dirtyCallback_) dirtyCallback_();
             }
         }
 
@@ -94,19 +103,23 @@ namespace editor
         {
             if (ImGui::CollapsingHeader("MeshComponent", ImGuiTreeNodeFlags_DefaultOpen))
             {
+                bool changed = false;
                 ImGui::Text("Asset: %s", mesh->assetPath.c_str());
-                ImGui::DragInt("Mesh Index", &mesh->meshIndex, 1.0f, -1, 1024);
-                ImGui::DragInt("Primitive Index", &mesh->primitiveIndex, 1.0f, -1, 1024);
-                ImGui::Checkbox("Visible", &mesh->visible);
+                if (ImGui::DragInt("Mesh Index", &mesh->meshIndex, 1.0f, -1, 1024)) changed = true;
+                if (ImGui::DragInt("Primitive Index", &mesh->primitiveIndex, 1.0f, -1, 1024)) changed = true;
+                if (ImGui::Checkbox("Visible", &mesh->visible)) changed = true;
+                if (changed && dirtyCallback_) dirtyCallback_();
                 if (ImGui::Button("Remove MeshComponent"))
                 {
                     scene.Components().Remove<scene::MeshRendererComponent>(selectedEntity);
+                    if (dirtyCallback_) dirtyCallback_();
                 }
             }
         }
         else if (ImGui::Button("Add MeshComponent"))
         {
             scene.Components().Add<scene::MeshRendererComponent>(selectedEntity, scene::MeshRendererComponent{});
+            if (dirtyCallback_) dirtyCallback_();
         }
 
         if (auto* material = scene.Components().Get<scene::MaterialComponent>(selectedEntity))
@@ -120,19 +133,24 @@ namespace editor
                 {
                     materialId[i] = src[i];
                 }
+                bool changed = false;
                 if (ImGui::InputText("Material", materialId, sizeof(materialId)))
                 {
                     material->materialId = materialId;
+                    changed = true;
                 }
+                if (changed && dirtyCallback_) dirtyCallback_();
                 if (ImGui::Button("Remove MaterialComponent"))
                 {
                     scene.Components().Remove<scene::MaterialComponent>(selectedEntity);
+                    if (dirtyCallback_) dirtyCallback_();
                 }
             }
         }
         else if (ImGui::Button("Add MaterialComponent"))
         {
             scene.Components().Add<scene::MaterialComponent>(selectedEntity, scene::MaterialComponent{});
+            if (dirtyCallback_) dirtyCallback_();
         }
 
         ImGui::End();

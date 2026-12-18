@@ -104,6 +104,9 @@ namespace editor
         bool WantsCaptureMouse() const { return wantsCaptureMouse_; }
         bool WantsCaptureKeyboard() const { return wantsCaptureKeyboard_; }
 
+        // T8-07: Access to InspectorPanel for wiring dirty callback.
+        InspectorPanel& GetInspectorPanel() { return inspector_; }
+
         // Central dock node rect in client-area pixels (for DX11 viewport).
         // Returns false if no central node is available yet.
         bool GetCentralNodeRect(float* x, float* y, float* width, float* height) const;
