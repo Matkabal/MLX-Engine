@@ -327,3 +327,331 @@ bool RunSceneRepositoryTests()
 
     return true;
 }
+
+// ============================================================================
+// T8-06 — Validação e carregamento seguro de cenas (F-05)
+// ============================================================================
+
+bool RunSceneLoadValidationTests()
+{
+    // T8-06-TEST-001: Valid scene loads successfully
+    {
+        namespace fs = std::filesystem;
+        fs::path testDir = CreateTestDir("test001");
+        fs::path scenePath = testDir / "valid.scene.json";
+        
+        // Create a valid scene JSON
+        std::ofstream out(scenePath);
+        out << R"({
+            "version": 2,
+            "objects": [
+                {
+                    "id": 1,
+                    "name": "TestMesh",
+                    "type": 4,
+                    "parentId": 0,
+                    "asset": "test.gltf",
+                    "meshIndex": -1,
+                    "primitiveIndex": -1,
+                    "visible": true,
+                    "position": [1.0, 2.0, 3.0],
+                    "rotation": [0.0, 0.0, 0.0],
+                    "scale": [1.0, 1.0, 1.0]
+                }
+            ]
+        })";
+        out.close();
+        
+        std::vector<assets::SceneObjectSpec> objects;
+        std::string error;
+        bool result = assets::SceneRepository::LoadScene(scenePath.string(), objects, &error);
+        
+        if (!result)
+        {
+            throw std::runtime_error("T8-06-TEST-001: Valid scene failed to load: " + error);
+        }
+        if (objects.size() != 1)
+        {
+            throw std::runtime_error("T8-06-TEST-001: Expected 1 object, got " + std::to_string(objects.size()));
+        }
+        if (objects[0].name != "TestMesh")
+        {
+            throw std::runtime_error("T8-06-TEST-001: Expected name 'TestMesh', got '" + objects[0].name + "'");
+        }
+        
+        CleanupTestDir(testDir);
+    }
+    
+    // T8-06-TEST-002: Legacy scene (version 1 or missing version) loads successfully
+    {
+        namespace fs = std::filesystem;
+        fs::path testDir = CreateTestDir("test002");
+        fs::path scenePath = testDir / "legacy.scene.json";
+        
+        // Create a legacy scene JSON (no version field)
+        std::ofstream out(scenePath);
+        out << R"({
+            "objects": [
+                {
+                    "id": 1,
+                    "name": "LegacyMesh",
+                    "asset": "legacy.gltf"
+                }
+            ]
+        })";
+        out.close();
+        
+        std::vector<assets::SceneObjectSpec> objects;
+        std::string error;
+        bool result = assets::SceneRepository::LoadScene(scenePath.string(), objects, &error);
+        
+        if (!result)
+        {
+            throw std::runtime_error("T8-06-TEST-002: Legacy scene failed to load: " + error);
+        }
+        if (objects.size() != 1)
+        {
+            throw std::runtime_error("T8-06-TEST-002: Expected 1 object, got " + std::to_string(objects.size()));
+        }
+        if (objects[0].type != scene::SceneObjectType::Mesh)
+        {
+            throw std::runtime_error("T8-06-TEST-002: Expected type Mesh for legacy object");
+        }
+        
+        CleanupTestDir(testDir);
+    }
+    
+    // T8-06-TEST-003: Unknown version fails with error
+    {
+        namespace fs = std::filesystem;
+        fs::path testDir = CreateTestDir("test003");
+        fs::path scenePath = testDir / "unknown_version.scene.json";
+        
+        std::ofstream out(scenePath);
+        out << R"({
+            "version": 999,
+            "objects": []
+        })";
+        out.close();
+        
+        std::vector<assets::SceneObjectSpec> objects;
+        std::string error;
+        bool result = assets::SceneRepository::LoadScene(scenePath.string(), objects, &error);
+        
+        if (result)
+        {
+            throw std::runtime_error("T8-06-TEST-003: Unknown version should have failed");
+        }
+        if (error.find("Unsupported scene version") == std::string::npos)
+        {
+            throw std::runtime_error("T8-06-TEST-003: Expected 'Unsupported scene version' error, got: " + error);
+        }
+        
+        CleanupTestDir(testDir);
+    }
+    
+    // T8-06-TEST-004: Truncated JSON fails with error
+    {
+        namespace fs = std::filesystem;
+        fs::path testDir = CreateTestDir("test004");
+        fs::path scenePath = testDir / "truncated.scene.json";
+        
+        std::ofstream out(scenePath);
+        out << R"({"version": 2, "objects": [{"id": 1, "na)";
+        out.close();
+        
+        std::vector<assets::SceneObjectSpec> objects;
+        std::string error;
+        bool result = assets::SceneRepository::LoadScene(scenePath.string(), objects, &error);
+        
+        if (result)
+        {
+            throw std::runtime_error("T8-06-TEST-004: Truncated JSON should have failed");
+        }
+        if (error.find("Failed to parse scene JSON") == std::string::npos && 
+            error.find("Invalid scene file") == std::string::npos)
+        {
+            throw std::runtime_error("T8-06-TEST-004: Expected parse error, got: " + error);
+        }
+        
+        CleanupTestDir(testDir);
+    }
+    
+    // T8-06-TEST-005: Invalid root or missing objects fails with error
+    {
+        namespace fs = std::filesystem;
+        fs::path testDir = CreateTestDir("test005");
+        
+        // Test 5a: Root is not an object
+        fs::path scenePath1 = testDir / "invalid_root.scene.json";
+        std::ofstream out1(scenePath1);
+        out1 << R"([])";
+        out1.close();
+        
+        std::vector<assets::SceneObjectSpec> objects1;
+        std::string error1;
+        bool result1 = assets::SceneRepository::LoadScene(scenePath1.string(), objects1, &error1);
+        
+        if (result1)
+        {
+            throw std::runtime_error("T8-06-TEST-005a: Invalid root should have failed");
+        }
+        if (error1.find("root must be a JSON object") == std::string::npos)
+        {
+            throw std::runtime_error("T8-06-TEST-005a: Expected root error, got: " + error1);
+        }
+        
+        // Test 5b: Missing objects field
+        fs::path scenePath2 = testDir / "missing_objects.scene.json";
+        std::ofstream out2(scenePath2);
+        out2 << R"({"version": 2})";
+        out2.close();
+        
+        std::vector<assets::SceneObjectSpec> objects2;
+        std::string error2;
+        bool result2 = assets::SceneRepository::LoadScene(scenePath2.string(), objects2, &error2);
+        
+        if (result2)
+        {
+            throw std::runtime_error("T8-06-TEST-005b: Missing objects should have failed");
+        }
+        if (error2.find("missing 'objects' field") == std::string::npos)
+        {
+            throw std::runtime_error("T8-06-TEST-005b: Expected missing objects error, got: " + error2);
+        }
+        
+        CleanupTestDir(testDir);
+    }
+    
+    // T8-06-TEST-006: Invalid type/number fails with error
+    {
+        namespace fs = std::filesystem;
+        fs::path testDir = CreateTestDir("test006");
+        fs::path scenePath = testDir / "invalid_type.scene.json";
+        
+        std::ofstream out(scenePath);
+        out << R"({
+            "version": 2,
+            "objects": [
+                {
+                    "id": "not_a_number",
+                    "name": "Test",
+                    "type": 4,
+                    "asset": "test.gltf"
+                }
+            ]
+        })";
+        out.close();
+        
+        std::vector<assets::SceneObjectSpec> objects;
+        std::string error;
+        bool result = assets::SceneRepository::LoadScene(scenePath.string(), objects, &error);
+        
+        if (result)
+        {
+            throw std::runtime_error("T8-06-TEST-006: Invalid id type should have failed");
+        }
+        if (error.find("non-integer 'id'") == std::string::npos)
+        {
+            throw std::runtime_error("T8-06-TEST-006: Expected id type error, got: " + error);
+        }
+        
+        CleanupTestDir(testDir);
+    }
+    
+    // T8-06-TEST-007: Invalid references (duplicate id, non-existent parentId) fails
+    {
+        namespace fs = std::filesystem;
+        fs::path testDir = CreateTestDir("test007");
+        
+        // Test 7a: Duplicate id
+        fs::path scenePath1 = testDir / "duplicate_id.scene.json";
+        std::ofstream out1(scenePath1);
+        out1 << R"({
+            "version": 2,
+            "objects": [
+                {"id": 1, "name": "Obj1", "type": 4, "asset": "test.gltf"},
+                {"id": 1, "name": "Obj2", "type": 4, "asset": "test.gltf"}
+            ]
+        })";
+        out1.close();
+        
+        std::vector<assets::SceneObjectSpec> objects1;
+        std::string error1;
+        bool result1 = assets::SceneRepository::LoadScene(scenePath1.string(), objects1, &error1);
+        
+        if (result1)
+        {
+            throw std::runtime_error("T8-06-TEST-007a: Duplicate id should have failed");
+        }
+        if (error1.find("duplicate id") == std::string::npos)
+        {
+            throw std::runtime_error("T8-06-TEST-007a: Expected duplicate id error, got: " + error1);
+        }
+        
+        // Test 7b: Non-existent parentId
+        fs::path scenePath2 = testDir / "invalid_parent.scene.json";
+        std::ofstream out2(scenePath2);
+        out2 << R"({
+            "version": 2,
+            "objects": [
+                {"id": 1, "name": "Obj1", "type": 4, "asset": "test.gltf", "parentId": 999}
+            ]
+        })";
+        out2.close();
+        
+        std::vector<assets::SceneObjectSpec> objects2;
+        std::string error2;
+        bool result2 = assets::SceneRepository::LoadScene(scenePath2.string(), objects2, &error2);
+        
+        if (result2)
+        {
+            throw std::runtime_error("T8-06-TEST-007b: Invalid parentId should have failed");
+        }
+        if (error2.find("non-existent parentId") == std::string::npos)
+        {
+            throw std::runtime_error("T8-06-TEST-007b: Expected parentId error, got: " + error2);
+        }
+        
+        CleanupTestDir(testDir);
+    }
+    
+    // T8-06-TEST-008: State preservation - failed load does not clear previous state
+    {
+        namespace fs = std::filesystem;
+        fs::path testDir = CreateTestDir("test008");
+        fs::path scenePath = testDir / "invalid.scene.json";
+        
+        // Create initial valid state
+        std::vector<assets::SceneObjectSpec> initialObjects;
+        initialObjects.push_back(CreateTestObject(1, "InitialObject"));
+        
+        // Create an invalid scene file
+        std::ofstream out(scenePath);
+        out << R"({"version": 2, "objects": [{"id": "invalid"}]})";
+        out.close();
+        
+        std::vector<assets::SceneObjectSpec> objects = initialObjects;
+        std::string error;
+        bool result = assets::SceneRepository::LoadScene(scenePath.string(), objects, &error);
+        
+        if (result)
+        {
+            throw std::runtime_error("T8-06-TEST-008: Invalid scene should have failed");
+        }
+        
+        // Verify that previous state is preserved
+        if (objects.size() != initialObjects.size())
+        {
+            throw std::runtime_error("T8-06-TEST-008: Previous state was not preserved");
+        }
+        if (objects[0].name != "InitialObject")
+        {
+            throw std::runtime_error("T8-06-TEST-008: Previous state content was modified");
+        }
+        
+        CleanupTestDir(testDir);
+    }
+
+    return true;
+}

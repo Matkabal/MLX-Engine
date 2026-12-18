@@ -1,8 +1,10 @@
 #include "assets/SceneRepository.h"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <unordered_map>
 
 #include "core/Logger.h"
 #include "json.hpp"
@@ -168,18 +170,25 @@ namespace assets
     bool SceneRepository::LoadScene(const std::string& scenePath, std::vector<SceneObjectSpec>& outObjects, std::string* outError)
     {
         LOG_METHOD("SceneRepository", "LoadScene");
-        outObjects.clear();
+        
+        // REQ-003: Build in staging and swap outObjects only on success
+        // Do NOT clear outObjects until we know the load will succeed
+        std::vector<SceneObjectSpec> stagingObjects;
         nlohmann::json j;
         std::ifstream in(scenePath);
+        
+        // REQ-005: File not found error with path
         if (!in.is_open())
         {
             if (outError)
             {
                 *outError = "Scene file not found: " + scenePath;
             }
+            LOG_ERROR("SceneRepository", "LoadScene", "file not found: " + scenePath);
             return false;
         }
 
+        // Parse JSON with exception handling (existing behavior preserved)
         try
         {
             in >> j;
@@ -188,37 +197,346 @@ namespace assets
         {
             if (outError)
             {
-                *outError = ex.what();
+                *outError = std::string("Failed to parse scene JSON: ") + ex.what();
             }
+            LOG_ERROR("SceneRepository", "LoadScene", "JSON parse error for " + scenePath + ": " + ex.what());
             return false;
         }
 
+        // REQ-001: Validate schema - root must be an object
+        if (!j.is_object())
+        {
+            if (outError)
+            {
+                *outError = "Invalid scene file: root must be a JSON object";
+            }
+            LOG_ERROR("SceneRepository", "LoadScene", "root is not an object for " + scenePath);
+            return false;
+        }
+
+        // REQ-001: Validate version field (optional for backward compatibility)
+        // Version 2 is the current schema; missing version is treated as legacy (v1)
+        int version = 1;
+        if (j.contains("version"))
+        {
+            if (!j["version"].is_number_integer())
+            {
+                if (outError)
+                {
+                    *outError = "Invalid scene file: 'version' must be an integer";
+                }
+                LOG_ERROR("SceneRepository", "LoadScene", "version is not integer for " + scenePath);
+                return false;
+            }
+            version = j["version"].get<int>();
+            if (version != 1 && version != 2)
+            {
+                if (outError)
+                {
+                    *outError = "Unsupported scene version: " + std::to_string(version) + " (supported: 1, 2)";
+                }
+                LOG_ERROR("SceneRepository", "LoadScene", "unsupported version " + std::to_string(version) + " for " + scenePath);
+                return false;
+            }
+        }
+
+        // REQ-001: Validate objects field exists and is an array
+        if (!j.contains("objects"))
+        {
+            if (outError)
+            {
+                *outError = "Invalid scene file: missing 'objects' field";
+            }
+            LOG_ERROR("SceneRepository", "LoadScene", "missing 'objects' field for " + scenePath);
+            return false;
+        }
+        
+        if (!j["objects"].is_array())
+        {
+            if (outError)
+            {
+                *outError = "Invalid scene file: 'objects' must be an array";
+            }
+            LOG_ERROR("SceneRepository", "LoadScene", "'objects' is not an array for " + scenePath);
+            return false;
+        }
+
+        // REQ-002: Validate numbers/references/limits and build staging objects
         try
         {
-            if (j.contains("objects") && j["objects"].is_array())
+            size_t index = 0;
+            std::unordered_map<scene::SceneObjectId, size_t> idToObjectIndex;
+            
+            for (const auto& item : j["objects"])
             {
-                size_t index = 0;
-                for (const auto& item : j["objects"])
+                // REQ-001: Validate each object is an object
+                if (!item.is_object())
                 {
-                    SceneObjectSpec obj = JsonToObject(item, index);
-                    ++index;
-                    if (obj.type == scene::SceneObjectType::Mesh && obj.assetPath.empty())
+                    if (outError)
                     {
-                        continue;
+                        *outError = "Invalid scene file: object at index " + std::to_string(index) + " must be a JSON object";
                     }
-                    outObjects.push_back(std::move(obj));
+                    LOG_ERROR("SceneRepository", "LoadScene", "object at index " + std::to_string(index) + " is not an object for " + scenePath);
+                    return false;
+                }
+
+                SceneObjectSpec obj{};
+                
+                // REQ-002: Validate id field
+                if (item.contains("id"))
+                {
+                    if (!item["id"].is_number_integer())
+                    {
+                        if (outError)
+                        {
+                            *outError = "Invalid scene file: object at index " + std::to_string(index) + " has non-integer 'id'";
+                        }
+                        LOG_ERROR("SceneRepository", "LoadScene", "non-integer id at index " + std::to_string(index) + " for " + scenePath);
+                        return false;
+                    }
+                    obj.id = item["id"].get<scene::SceneObjectId>();
+                }
+                else
+                {
+                    // Fallback to index+1 for legacy compatibility
+                    obj.id = static_cast<scene::SceneObjectId>(index + 1);
+                }
+                
+                // Check for duplicate ids
+                if (idToObjectIndex.find(obj.id) != idToObjectIndex.end())
+                {
+                    if (outError)
+                    {
+                        *outError = "Invalid scene file: duplicate id " + std::to_string(obj.id) + " at index " + std::to_string(index);
+                    }
+                    LOG_ERROR("SceneRepository", "LoadScene", "duplicate id " + std::to_string(obj.id) + " at index " + std::to_string(index) + " for " + scenePath);
+                    return false;
+                }
+                idToObjectIndex[obj.id] = index;
+
+                // REQ-002: Validate name field (optional, defaults to empty)
+                if (item.contains("name") && !item["name"].is_string())
+                {
+                    if (outError)
+                    {
+                        *outError = "Invalid scene file: object at index " + std::to_string(index) + " has non-string 'name'";
+                    }
+                    LOG_ERROR("SceneRepository", "LoadScene", "non-string name at index " + std::to_string(index) + " for " + scenePath);
+                    return false;
+                }
+                obj.name = item.value("name", "");
+
+                // REQ-002: Validate type field
+                if (item.contains("type"))
+                {
+                    if (!item["type"].is_number_integer())
+                    {
+                        if (outError)
+                        {
+                            *outError = "Invalid scene file: object at index " + std::to_string(index) + " has non-integer 'type'";
+                        }
+                        LOG_ERROR("SceneRepository", "LoadScene", "non-integer type at index " + std::to_string(index) + " for " + scenePath);
+                        return false;
+                    }
+                    obj.type = static_cast<scene::SceneObjectType>(item["type"].get<int>());
+                }
+                else
+                {
+                    // Legacy compatibility: default to Mesh
+                    obj.type = scene::SceneObjectType::Mesh;
+                }
+
+                // REQ-002: Validate parentId field
+                if (item.contains("parentId"))
+                {
+                    if (!item["parentId"].is_number_integer())
+                    {
+                        if (outError)
+                        {
+                            *outError = "Invalid scene file: object at index " + std::to_string(index) + " has non-integer 'parentId'";
+                        }
+                        LOG_ERROR("SceneRepository", "LoadScene", "non-integer parentId at index " + std::to_string(index) + " for " + scenePath);
+                        return false;
+                    }
+                    obj.parentId = item["parentId"].get<scene::SceneObjectId>();
+                }
+                else
+                {
+                    obj.parentId = scene::kInvalidSceneObjectId;
+                }
+
+                // REQ-002: Validate asset field
+                if (item.contains("asset") && !item["asset"].is_string())
+                {
+                    if (outError)
+                    {
+                        *outError = "Invalid scene file: object at index " + std::to_string(index) + " has non-string 'asset'";
+                    }
+                    LOG_ERROR("SceneRepository", "LoadScene", "non-string asset at index " + std::to_string(index) + " for " + scenePath);
+                    return false;
+                }
+                obj.assetPath = item.value("asset", "");
+
+                // REQ-002: Validate meshIndex and primitiveIndex
+                if (item.contains("meshIndex") && !item["meshIndex"].is_number_integer())
+                {
+                    if (outError)
+                    {
+                        *outError = "Invalid scene file: object at index " + std::to_string(index) + " has non-integer 'meshIndex'";
+                    }
+                    LOG_ERROR("SceneRepository", "LoadScene", "non-integer meshIndex at index " + std::to_string(index) + " for " + scenePath);
+                    return false;
+                }
+                obj.meshIndex = item.value("meshIndex", -1);
+
+                if (item.contains("primitiveIndex") && !item["primitiveIndex"].is_number_integer())
+                {
+                    if (outError)
+                    {
+                        *outError = "Invalid scene file: object at index " + std::to_string(index) + " has non-integer 'primitiveIndex'";
+                    }
+                    LOG_ERROR("SceneRepository", "LoadScene", "non-integer primitiveIndex at index " + std::to_string(index) + " for " + scenePath);
+                    return false;
+                }
+                obj.primitiveIndex = item.value("primitiveIndex", -1);
+
+                // REQ-002: Validate visible field
+                if (item.contains("visible") && !item["visible"].is_boolean())
+                {
+                    if (outError)
+                    {
+                        *outError = "Invalid scene file: object at index " + std::to_string(index) + " has non-boolean 'visible'";
+                    }
+                    LOG_ERROR("SceneRepository", "LoadScene", "non-boolean visible at index " + std::to_string(index) + " for " + scenePath);
+                    return false;
+                }
+                obj.visible = item.value("visible", true);
+
+                // REQ-002: Validate transform fields (position, rotation, scale)
+                auto validateVec3 = [&](const char* field) -> bool {
+                    if (!item.contains(field)) return true; // Optional
+                    if (!item[field].is_array() || item[field].size() < 3)
+                    {
+                        if (outError)
+                        {
+                            *outError = "Invalid scene file: object at index " + std::to_string(index) + " has invalid '" + field + "' (must be array of 3 numbers)";
+                        }
+                        LOG_ERROR("SceneRepository", "LoadScene", "invalid " + std::string(field) + " at index " + std::to_string(index) + " for " + scenePath);
+                        return false;
+                    }
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        if (!item[field][i].is_number())
+                        {
+                            if (outError)
+                            {
+                                *outError = "Invalid scene file: object at index " + std::to_string(index) + " has non-number in '" + field + "'";
+                            }
+                            LOG_ERROR("SceneRepository", "LoadScene", "non-number in " + std::string(field) + " at index " + std::to_string(index) + " for " + scenePath);
+                            return false;
+                        }
+                        float val = item[field][i].get<float>();
+                        if (!std::isfinite(val))
+                        {
+                            if (outError)
+                            {
+                                *outError = "Invalid scene file: object at index " + std::to_string(index) + " has non-finite value in '" + field + "'";
+                            }
+                            LOG_ERROR("SceneRepository", "LoadScene", "non-finite value in " + std::string(field) + " at index " + std::to_string(index) + " for " + scenePath);
+                            return false;
+                        }
+                    }
+                    return true;
+                };
+
+                if (!validateVec3("position")) return false;
+                ReadVec3(item, "position", obj.transform.position);
+                
+                if (!validateVec3("rotation")) return false;
+                ReadVec3(item, "rotation", obj.transform.rotationRadians);
+                
+                if (!validateVec3("scale")) return false;
+                ReadVec3(item, "scale", obj.transform.scale);
+
+                // Backward compatibility: derive name from asset if empty
+                if (obj.name.empty())
+                {
+                    if (!obj.assetPath.empty())
+                    {
+                        obj.name = std::filesystem::path(obj.assetPath).stem().string();
+                    }
+                    else
+                    {
+                        switch (obj.type)
+                        {
+                        case scene::SceneObjectType::Camera:
+                            obj.name = "Camera";
+                            break;
+                        case scene::SceneObjectType::Light:
+                            obj.name = "Light";
+                            break;
+                        case scene::SceneObjectType::Empty:
+                            obj.name = "Empty";
+                            break;
+                        case scene::SceneObjectType::Mesh:
+                        default:
+                            obj.name = "Mesh";
+                            break;
+                        }
+                    }
+                }
+
+                // Legacy compatibility: anything with an asset but no explicit type becomes Mesh
+                if (!item.contains("type") && !obj.assetPath.empty())
+                {
+                    obj.type = scene::SceneObjectType::Mesh;
+                }
+
+                // REQ-002: Validate Mesh has asset (no longer skip silently)
+                if (obj.type == scene::SceneObjectType::Mesh && obj.assetPath.empty())
+                {
+                    if (outError)
+                    {
+                        *outError = "Invalid scene file: Mesh object at index " + std::to_string(index) + " has empty 'asset' field";
+                    }
+                    LOG_ERROR("SceneRepository", "LoadScene", "Mesh with empty asset at index " + std::to_string(index) + " for " + scenePath);
+                    return false;
+                }
+
+                stagingObjects.push_back(std::move(obj));
+                ++index;
+            }
+
+            // REQ-002: Validate parentId references (after all objects are loaded)
+            for (size_t i = 0; i < stagingObjects.size(); ++i)
+            {
+                scene::SceneObjectId parentId = stagingObjects[i].parentId;
+                if (parentId != scene::kInvalidSceneObjectId)
+                {
+                    if (idToObjectIndex.find(parentId) == idToObjectIndex.end())
+                    {
+                        if (outError)
+                        {
+                            *outError = "Invalid scene file: object at index " + std::to_string(i) + " references non-existent parentId " + std::to_string(parentId);
+                        }
+                        LOG_ERROR("SceneRepository", "LoadScene", "invalid parentId " + std::to_string(parentId) + " at index " + std::to_string(i) + " for " + scenePath);
+                        return false;
+                    }
                 }
             }
         }
         catch (const std::exception& ex)
         {
-            outObjects.clear();
             if (outError)
             {
                 *outError = std::string("Invalid scene file: ") + ex.what();
             }
+            LOG_ERROR("SceneRepository", "LoadScene", "validation error for " + scenePath + ": " + ex.what());
             return false;
         }
+
+        // REQ-003: Success - swap staging to output
+        outObjects = std::move(stagingObjects);
         return true;
     }
 
