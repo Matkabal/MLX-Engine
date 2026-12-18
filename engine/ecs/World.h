@@ -46,6 +46,11 @@ namespace engine::ecs
         template <typename T>
         void RemoveComponent(EntityHandle entity)
         {
+            if (!IsAlive(entity))
+            {
+                return;
+            }
+
             auto* storage = FindStorage<T>();
             if (!storage || !storage->Has(entity))
             {
@@ -63,6 +68,11 @@ namespace engine::ecs
         template <typename T>
         T* GetComponent(EntityHandle entity)
         {
+            if (!IsAlive(entity))
+            {
+                return nullptr;
+            }
+
             auto* storage = FindStorage<T>();
             return storage ? storage->Get(entity) : nullptr;
         }
@@ -70,6 +80,11 @@ namespace engine::ecs
         template <typename T>
         const T* GetComponent(EntityHandle entity) const
         {
+            if (!IsAlive(entity))
+            {
+                return nullptr;
+            }
+
             const auto* storage = FindStorage<T>();
             return storage ? storage->Get(entity) : nullptr;
         }
@@ -77,6 +92,11 @@ namespace engine::ecs
         template <typename T>
         bool HasComponent(EntityHandle entity) const
         {
+            if (!IsAlive(entity))
+            {
+                return false;
+            }
+
             const auto* storage = FindStorage<T>();
             return storage ? storage->Has(entity) : false;
         }

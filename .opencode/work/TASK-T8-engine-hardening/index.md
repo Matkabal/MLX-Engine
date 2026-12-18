@@ -1,6 +1,6 @@
 # T8 — Engine Hardening
 
-**Estado:** PLANEJADA — T8-01 e T8-02 executadas e concluídas em 2026-12-18 (em revisão do proprietário). Demais subtarefas não iniciadas.  
+**Estado:** PLANEJADA — T8-01 e T8-02 ACEITAS pelo proprietário em 2026-12-18 (gate G5 fechado; condição: limitação de wrap de geração documentada — já registrada no handoff T8-02). T8-03 execução concluída (EM REVISÃO). Demais subtarefas não iniciadas.  
 **Baseline documental:** planejamento congelado em `0e43a1b18b581020d4d8c0c32d7476c806d74b9c`; baseline executado por T8-01 em `246d9f1982704882c4c36c74f6c7ce67375d3a1b` (2026-12-18), com alterações locais preexistentes da ED-01 preservadas.  
 **Objetivo:** corrigir somente defeitos e riscos técnicos comprovados, preservar a fundação visual da ED-01 e preparar uma base confiável antes do planejamento da T9 (DX12) e da ED-02 (Scene View).
 
@@ -14,9 +14,9 @@ Invariantes da ED-01: Hierarchy à esquerda; Scene View central; Inspector à di
 
 | Ordem | Subtarefa | Prioridade | Estado | Dependência obrigatória |
 |---:|---|---|---|---|
-| 1 | [T8-01](tasks/T8-01.md) Baseline e reprodução | Alta | EM REVISÃO — [handoff](handoffs/T8-01.md) | — |
-| 2 | [T8-02](tasks/T8-02.md) Segurança ECS legado | Crítica | EM REVISÃO — [handoff](handoffs/T8-02.md) | T8-01 |
-| 3 | [T8-03](tasks/T8-03.md) Coexistência ECS | Alta | PENDENTE | T8-01, T8-02 |
+| 1 | [T8-01](tasks/T8-01.md) Baseline e reprodução | Alta | ACEITA — [handoff](handoffs/T8-01.md) | — |
+| 2 | [T8-02](tasks/T8-02.md) Segurança ECS legado | Crítica | ACEITA — [handoff](handoffs/T8-02.md) | T8-01 |
+| 3 | [T8-03](tasks/T8-03.md) Coexistência ECS | Alta | EM REVISÃO — [handoff](handoffs/T8-03.md) | T8-01, T8-02 |
 | 4 | [T8-04](tasks/T8-04.md) Hierarquias/transformações | Alta | PENDENTE | T8-02, T8-03 |
 | 5 | [T8-05](tasks/T8-05.md) Salvamento transacional | Crítica | PENDENTE | T8-01 |
 | 6 | [T8-06](tasks/T8-06.md) Carregamento seguro | Alta | PENDENTE | T8-01, T8-05 |
@@ -42,7 +42,8 @@ Esta ordem reduz regressão e retrabalho porque primeiro fixa a evidência e os 
 ## Progresso de execução
 
 - **2026-12-18 — T8-01 concluída (EM REVISÃO).** Baseline registrado; `engine_tests` nativo e build MinGW Release verdes; inventário dos dois ECS confirmado; reprodução segura por harness descartável de F-01, F-03, F-04/F-05 e F-11; reconciliação F-01..F-16 por inspeção; nenhum código de produção alterado (só documentação T8). Detalhes e limitações em [handoffs/T8-01.md](handoffs/T8-01.md).
-- **2026-12-18 — T8-02 concluída (EM REVISÃO).** Guard `IsAlive` adicionado em `ComponentSystem::{Has,Get,Remove}`; baseline negativo confirmado por overlay limpo (`git archive HEAD` + testes novos); pós-correção 10/10 testes nativos EXIT=0 e build MinGW Release 15/15 alvos; consumidores legados auditados por inspeção. Detalhes em [handoffs/T8-02.md](handoffs/T8-02.md).
+- **2026-12-18 — T8-02 ACEITA pelo proprietário (G5 fechado).** Condição registrada: limitação de wrap de geração documentada (período medido 4095, [handoffs/T8-02.md](handoffs/T8-02.md)). Guard `IsAlive` em `ComponentSystem::{Has,Get,Remove}`; 10/10 testes nativos EXIT=0; build MinGW Release 15/15 alvos.
+- **2026-12-18 — T8-03 execução concluída (EM REVISÃO).** F-02 demonstrado por execução (RED nativo EXIT=1: `TEST-002: stale handle passed HasComponent (F-02 defect).`; reprodução adicional com `World.h` do HEAD em `/tmp/opencode/t803-red/red_run.log`) e corrigido com guardes `IsAlive` em `World::{RemoveComponent,GetComponent×2,HasComponent}` (espelhando `AddComponent`, precedente T8-02); matriz de consumidores (REQ-001/TEST-001) e contrato de coexistência documentados no handoff §6; testes TEST-002/TEST-003 adicionados; GREEN nativo EXIT=0 e MinGW/wine EXIT=0; regressão legado intacta (TEST-004). Detalhes em [handoffs/T8-03.md](handoffs/T8-03.md). T8-04 não iniciado (aguardando autorização).
 
 ## Conclusão global futura
 
