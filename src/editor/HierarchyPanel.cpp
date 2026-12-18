@@ -1,8 +1,10 @@
 #include "editor/HierarchyPanel.h"
 
+#include <string>
 #include <unordered_map>
 #include <vector>
 
+#include "editor/EditorUI.h"
 #include "scene/components/SceneObjectComponent.h"
 #include "scene/components/TransformComponent.h"
 #include "scene/components/NameComponent.h"
@@ -20,7 +22,8 @@ namespace editor
             ecs::Entity entity,
             scene::Scene& sceneRef,
             const std::unordered_map<ecs::Entity, std::vector<ecs::Entity>>& childrenByParent,
-            ecs::Entity& selectedEntity)
+            ecs::Entity& selectedEntity,
+            const EditorCommandHandler& commandHandler)
         {
             const bool selected = (selectedEntity == entity);
             ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick;
@@ -88,11 +91,34 @@ namespace editor
 
             if (opened)
             {
+                // Context menu: Duplicate / Delete.
+                if (ImGui::BeginPopupContextItem())
+                {
+                    if (ImGui::MenuItem("Duplicate"))
+                    {
+                        if (commandHandler)
+                        {
+                            selectedEntity = entity;
+                            commandHandler(EditorCommand::DuplicateSelected);
+                        }
+                    }
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Delete"))
+                    {
+                        if (commandHandler)
+                        {
+                            selectedEntity = entity;
+                            commandHandler(EditorCommand::DeleteSelected);
+                        }
+                    }
+                    ImGui::EndPopup();
+                }
+
                 if (it != childrenByParent.end())
                 {
                     for (const ecs::Entity child : it->second)
                     {
-                        DrawNodeRecursive(child, sceneRef, childrenByParent, selectedEntity);
+                        DrawNodeRecursive(child, sceneRef, childrenByParent, selectedEntity, commandHandler);
                     }
                 }
                 ImGui::TreePop();
@@ -101,7 +127,7 @@ namespace editor
 #endif
     }
 
-    void HierarchyPanel::Draw(scene::Scene& scene, ecs::Entity& selectedEntity)
+    void HierarchyPanel::Draw(scene::Scene& scene, ecs::Entity& selectedEntity, const EditorCommandHandler& commandHandler)
     {
 #if DX11_WITH_IMGUI
         if (!ImGui::Begin("Hierarchy"))
@@ -139,11 +165,38 @@ namespace editor
 
         if (ImGui::TreeNodeEx("SceneRoot", ImGuiTreeNodeFlags_DefaultOpen, "Scene"))
         {
-            if (ImGui::TreeNodeEx("AssetsRoot", ImGuiTreeNodeFlags_DefaultOpen, "Assets"))
+            // Context menu on root: Create Empty / Create Camera / Create Light.
+            if (ImGui::BeginPopupContextItem("SceneRootContext"))
+            {
+                if (ImGui::MenuItem("Create Empty"))
+                {
+                    if (commandHandler)
+                    {
+                        commandHandler(EditorCommand::CreateEmpty);
+                    }
+                }
+                if (ImGui::MenuItem("Create Camera"))
+                {
+                    if (commandHandler)
+                    {
+                        commandHandler(EditorCommand::CreateCamera);
+                    }
+                }
+                if (ImGui::MenuItem("Create Light"))
+                {
+                    if (commandHandler)
+                    {
+                        commandHandler(EditorCommand::CreateLight);
+                    }
+                }
+                ImGui::EndPopup();
+            }
+
+            if (ImGui::TreeNodeEx("SceneChildren", ImGuiTreeNodeFlags_DefaultOpen, "Objects"))
             {
                 for (const ecs::Entity root : roots)
                 {
-                    DrawNodeRecursive(root, scene, childrenByParent, selectedEntity);
+                    DrawNodeRecursive(root, scene, childrenByParent, selectedEntity, commandHandler);
                 }
 
                 if (ImGui::BeginDragDropTarget())
@@ -163,6 +216,7 @@ namespace editor
 #else
         (void)scene;
         (void)selectedEntity;
+        (void)commandHandler;
 #endif
     }
 }

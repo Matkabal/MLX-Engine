@@ -1,8 +1,11 @@
 #pragma once
 
+#include <deque>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace core
 {
@@ -14,12 +17,22 @@ namespace core
         Error,
     };
 
+    struct LogEntry
+    {
+        LogLevel level;
+        std::string message;
+    };
+
     class Logger
     {
     public:
         static Logger& Instance();
 
         void Log(LogLevel level, const char* className, const char* methodName, const std::string& message);
+
+        void GetLogRingSnapshot(std::vector<LogEntry>& outEntries);
+        void PushLogObserver(std::function<void(const LogEntry&)> callback);
+        void Clear();
 
     private:
         Logger();
@@ -33,6 +46,9 @@ namespace core
     private:
         mutable std::mutex mutex_{};
         std::ofstream file_{};
+        std::deque<LogEntry> ring_{};
+        static constexpr size_t kRingCapacity = 2048;
+        std::function<void(const LogEntry&)> observer_;
     };
 }
 

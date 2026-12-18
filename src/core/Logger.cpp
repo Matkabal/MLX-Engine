@@ -88,5 +88,34 @@ namespace core
             file_ << text << '\n';
             file_.flush();
         }
+
+        // T5: Append to ring buffer and notify observer.
+        ring_.push_back(LogEntry{level, text});
+        if (ring_.size() > kRingCapacity)
+        {
+            ring_.pop_front();
+        }
+        if (observer_)
+        {
+            observer_(ring_.back());
+        }
+    }
+
+    void Logger::GetLogRingSnapshot(std::vector<LogEntry>& outEntries)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        outEntries.assign(ring_.begin(), ring_.end());
+    }
+
+    void Logger::PushLogObserver(std::function<void(const LogEntry&)> callback)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        observer_ = std::move(callback);
+    }
+
+    void Logger::Clear()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ring_.clear();
     }
 }

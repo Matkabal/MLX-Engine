@@ -5,7 +5,6 @@
 #include <vector>
 
 #include <windows.h>
-#include <commctrl.h>
 
 #include "editor/EditorUI.h"
 #include "editor/selection/SelectionService.h"
@@ -35,23 +34,16 @@ namespace editor
         void OnMouseButtonChanged(bool leftDown) override;
         void OnMouseWheelDelta(float delta) override;
         void OnReturnToProjectBrowser() override;
-        void OnWindowCommand(int id, int code) override;
-        void OnWindowNotify(const NMHDR* hdr) override;
 
     private:
         bool SelectProjectAndLoadScene();
         void InstallImGuiInputHook();
         void CreateBackButton();
-        void CreateEditorPanels();
         void RepositionBackButton();
-        void RepositionEditorPanels();
         void ApplyViewportLayout();
-        void LoadCatalogTree();
-        void RefreshSceneTree();
         void DeleteSelectedEntity();
         void HandleEditorCommand(EditorCommand command);
         bool SaveSceneIfChanged(bool force = false);
-        HTREEITEM InsertTreeItem(HWND tree, HTREEITEM parent, const std::wstring& text, LPARAM payload, std::deque<std::wstring>& textPool);
 
     private:
         core::EngineContext engineContext_{};
@@ -61,9 +53,8 @@ namespace editor
         editor::SelectionService selection_{};
         editor::ViewportController viewport_{};
         editor::EditorUI editorUi_{};
-        std::vector<std::string> assetFileNames_{};
-        std::deque<std::wstring> catalogTextPool_{};
-        std::deque<std::wstring> sceneTextPool_{};
+        HINSTANCE instance_ = nullptr;
+        HWND backButton_ = nullptr;
         std::string placementAsset_{};
         std::string lastSavedSceneJson_{};
         float sceneSaveElapsed_ = 0.0f;
@@ -75,13 +66,7 @@ namespace editor
         // delivered synchronously during window creation/show, before those
         // exist, so viewport layout must not run until this is set.
         bool uiReady_ = false;
-        HINSTANCE instance_ = nullptr;
-        HWND backButton_ = nullptr;
-        HWND catalogLabel_ = nullptr;
-        HWND sceneLabel_ = nullptr;
-        HWND catalogTree_ = nullptr;
-        HWND sceneTree_ = nullptr;
-        HWND btnDelete_ = nullptr;
+        std::vector<std::string> assetFileNames_{};
         std::string initialProjectPath_;  // Optional: skip project browser if set
     };
 }

@@ -150,6 +150,8 @@ add_library(mlx_editor STATIC
     src/editor/InspectorPanel.cpp
     src/editor/GizmoSystem.cpp
     src/editor/CameraGizmo.cpp
+    src/editor/ProjectPanel.cpp
+    src/editor/ConsolePanel.cpp
 )
 mlx_target_defaults(mlx_editor)
 target_link_libraries(mlx_editor PUBLIC

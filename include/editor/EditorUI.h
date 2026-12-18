@@ -13,6 +13,8 @@
 #include "editor/GizmoSystem.h"
 #include "editor/HierarchyPanel.h"
 #include "editor/InspectorPanel.h"
+#include "editor/ProjectPanel.h"
+#include "editor/ConsolePanel.h"
 #include "editor/SceneCamera.h"
 #include "editor/SceneView.h"
 #include "renderer/IRenderContext.h"
@@ -86,6 +88,9 @@ namespace editor
 
         // T4: menu bar / toolbar / status bar / notifications.
         void SetCommandHandler(EditorCommandHandler handler) { commandHandler_ = std::move(handler); }
+#if DX11_WITH_IMGUI
+        void SetProjectPanelCallbacks(const ProjectPanelCallbacks& callbacks) { projectCallbacks_ = callbacks; }
+#endif
         void QueueNotification(const std::string& text, NotificationSeverity severity = NotificationSeverity::Info);
         void SetStatusBarState(const EditorCommandContext& context) { statusBar_ = context; }
         void RebuildDockLayout();
@@ -117,6 +122,8 @@ namespace editor
         SceneView sceneView_{};
         HierarchyPanel hierarchy_{};
         InspectorPanel inspector_{};
+        ProjectPanel projectPanel_{};
+        ConsolePanel consolePanel_{};
         GizmoSystem gizmo_{};
         ecs::Entity selectedEntity_ = ecs::kInvalidEntity;
         bool useLocalSpace_ = false;
@@ -132,6 +139,7 @@ namespace editor
 #if DX11_WITH_IMGUI
         std::deque<Notification> notifications_{};
         EditorCommandContext statusBar_{};
+        ProjectPanelCallbacks projectCallbacks_{};
 #endif
     };
 }

@@ -1,53 +1,32 @@
-# TASK-ED01 — Editor Visual Foundation & Docking (ED-01)
+# ED-01 — Editor Visual Foundation
 
-- Demand: ED-01 — modular editor shell for MLX Engine (Win32 + DX11 + Dear ImGui + ImGuizmo).
-- Repo: /opt/test/MLX-Engine — branch master, baseline 4d958d3, clean tree at kickoff (DIRECT).
-- Execution mode: manual standalone (this session). No delegation; the user forbade external
-  implementer agents. Contract kept for persistence/auditability only.
-- Status: IN_PROGRESS (contract written; implementation not started).
+## Current state
+- **Completed**: T1, T2, T3, T4, T5
+- **Next**: T6 (layout persistence) or user graphical validation of T5
+- **Mode**: manual standalone (no child agents, no model overrides)
 
-## Scope
-Dark-theme editor shell with functional docking: dockable Hierarchy / Inspector / Project /
-Console panels, menu bar, toolbar, status bar, notifications, layout persistence + Reset
-Layout — preserving ALL existing functionality (legacy ECS, glTF, project/scene structure,
-editor/runtime separation).
+## Recent milestone
+**ED-01-T5** (2026-12-18): Dockable panels Project/Hierarchy/Inspector/Console + Logger sink
+- Native Win32 tree controls migrated to ImGui panels
+- Thread-safe Logger ring buffer + Console panel with filter/clear
+- Scene root label fixed ("Assets" → "Objects")
+- Build + tests pass; Windows deployment ready (exe + DLLs on desktop)
 
-## Preserved constraints
-C++20, CMake, DX11, Win32, Dear ImGui, ImGuizmo. No new UI framework, no ECS replacement,
-no full rewrite, no harness changes. No editor-only dependencies in the engine. UI on the
-main thread. Respect DX11 ownership rules.
+## Artifacts
+- `.opencode/work/TASK-ED01-editor-visual-foundation/orchestration.md` — task status table
+- `.opencode/work/TASK-ED01-editor-visual-foundation/tasks/` — per-task contracts
+- `.opencode/work/TASK-ED01-editor-visual-foundation/handoffs/` — per-task findings/validation
+- `AGENTS.md` — project context, conventions, build workflow
+- `/mnt/c/Users/Gamer/Desktop/MLX-Engine/builds/mlx_launcher.exe` — latest build (2026-12-18)
 
-## Out of scope (ED-02+)
-Dedicated Scene View render target, picking, advanced camera nav, new gizmos, Play/Pause/Step,
-Game View, new asset pipeline, hot reload, undo/redo, profiler, ECS debugger, plugin system,
-Vulkan/DX12.
+## Validation status
+- **DIRECT** (inspected/executed): build passes, native tests pass, git status, deployment copy
+- **INFERRED** (derived): code-level acceptance checks for T5 panels
+- **UNVERIFIED**: graphical validation (no X server; pending user testing on Windows)
 
-## M0 (scene save) rules respected
-Dirty tracking, explicit save, save failures shown (never as success), no per-frame autosave,
-no parallel scene persistence.
-
-## Structure
-- planning.md — technical plan and decisions (evidence-tagged)
-- orchestration.md — human-readable status projection
-- tasks/ED-01-T*.md — per-task contracts
-- handoffs/ED-01-T*.md — evidence + results (created when each task starts)
-
-## Acceptance criteria provenance
-The 25 acceptance criteria originate from the original ED-01 request. No spec file exists in
-the repo (searched: no *ed-01*/*ed01* files under /opt/test). The criterion list will be
-reconstructed from the task brief captured in the session checkpoint and enumerated in the
-final report with per-criterion evidence; anything not directly verifiable is marked
-"Nao validado" with the reason (e.g., no graphical environment).
-
-## Baseline evidence (before any change)
-- Native pure-C++ tests: PASS (exit 0) — logs in /tmp/opencode/ed01-baseline/ (DIRECT).
-- MinGW build of all targets: PASS (exit 0) — configure.log + build.log there (DIRECT).
-- Graphical validation: PENDING GATE — no X server available (socket /tmp/.X11-unix/X0
-  exists but times out; no Xvfb; no root/apt). Wine runs do NOT prove Win32/DX11 UI.
-  Never claimed as validated.
-
-## Final report
-Structured report in Brazilian Portuguese with honest per-criterion states
-(Atendido / Parcialmente atendido / Nao atendido / Bloqueado / Nao validado) and final status
-(COMPLETED / PARTIALLY_COMPLETED / BLOCKED / FAILED). No fabricated screenshots.
-No commits/pushes without explicit user approval (diff shown first).
+## Rules
+- One task in progress at a time; handoff created BEFORE substantial work
+- Every milestone: MinGW Release build must pass
+- No commits/pushes without explicit user approval; show diff first
+- Graphical criteria never claimed without real graphical environment
+- Build artifacts copied to Windows desktop per user workflow

@@ -76,19 +76,20 @@ cd /tmp && /tmp/opencode/build-mingw/engine_tests.exe
 EXIT=0 means PASS (the binary is silent on success).
 
 ## Deliverable: build + copy to the Windows desktop (user workflow)
-Every build is copied to the user's Windows desktop so they can run it directly:
+Every build update goes to the project folder on the user's Windows desktop —
+NEVER the loose Desktop root. Canonical deploy layout (already in place at
+`/mnt/c/Users/Gamer/Desktop/MLX-Engine`):
 ```
-cp /tmp/opencode/build-mingw/mlx_launcher.exe /mnt/c/Users/Gamer/Desktop/
-cp /tmp/opencode/build-mingw/libgcc_s_seh-1.dll /tmp/opencode/build-mingw/libstdc++-6.dll /mnt/c/Users/Gamer/Desktop/
+cp /tmp/opencode/build-mingw/mlx_launcher.exe /tmp/opencode/build-mingw/libgcc_s_seh-1.dll /tmp/opencode/build-mingw/libstdc++-6.dll /mnt/c/Users/Gamer/Desktop/MLX-Engine/builds/
 ```
-- Desktop path: `/mnt/c/Users/Gamer/Desktop` (Windows user `Gamer`).
-- Overwrite the previous exe there; keep the build dir `/tmp/opencode/build-mingw`
+- Deploy target: `/mnt/c/Users/Gamer/Desktop/MLX-Engine/builds/` (Windows user `Gamer`).
+  Overwrite the previous exe there; keep the build dir `/tmp/opencode/build-mingw`
   as the canonical build output.
 - MinGW runtime DLLs (`libgcc_s_seh-1.dll`, `libstdc++-6.dll`) must always accompany
-  the exe on the desktop — Windows needs them next to the executable.
-- The exe resolves `assets/` and `shaders/` from the process CWD, so when running
-  from the desktop copy, content must be reachable (e.g. run from a directory that
-  contains them, or copy the content folders alongside).
+  the exe in `builds\` — Windows needs them next to the executable.
+- The exe resolves `assets/` and `shaders/` from the process CWD, so run from the
+  project root `C:\Users\Gamer\Desktop\MLX-Engine` (it contains `assets/` and
+  `shaders/`); see "Windows test environment" below for the full run workflow.
 
 ## Git state (DIRECT)
 - Branch `master`; `origin` = `/opt/mlxengine/MLX-Engine` (local clone source).
@@ -144,7 +145,7 @@ cp /tmp/opencode/build-mingw/libgcc_s_seh-1.dll /tmp/opencode/build-mingw/libstd
 1. `engine::ecs::World::DestroyEntity` leaks stale archetype buckets.
 2. `Dx11Context::ThrowIfFailed` calls `ExitProcess` — no cleanup path.
 3. `docs/ENGINE_ECS_OVERVIEW.md` is stale (describes only the new ECS).
-4. `RefreshSceneTree` labels the scene root group "Assets" (misuse).
+4. ~~`RefreshSceneTree` labels the scene root group "Assets" (misuse).~~ **Fixed in T5** — root group now labeled "Objects".
 5. `GetSceneNodeRecordTypeInfo` incomplete.
 6. `tests/` has no coverage for `SceneRepository` (legacy scene pipeline); the save-fix
    and JSON-robustness verifications used throwaway harnesses in /tmp/opencode/verify.

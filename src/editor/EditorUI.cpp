@@ -31,11 +31,13 @@ namespace editor
         }
 
 #if DX11_WITH_IMGUI
-        // Stable window names used for dock layout (T5 may add more).
+        // Stable window names used for dock layout (T5: + Project and Console).
         constexpr const char* kSceneWindowName = "Scene";
         constexpr const char* kHierarchyWindowName = "Hierarchy";
         constexpr const char* kInspectorWindowName = "Inspector";
         constexpr const char* kToolsWindowName = "Tools";
+        constexpr const char* kProjectWindowName = "Project";
+        constexpr const char* kConsoleWindowName = "Console";
         constexpr ImGuiID kDefaultDockspaceId = 0x1E010001u;
         
         // T4: Toolbar and status bar heights (fixed regions above/below dockspace).
@@ -160,20 +162,27 @@ namespace editor
             viewport->WorkSize.y - kToolbarHeight - kStatusBarHeight);
         ImGui::DockBuilderSetNodeSize(rootNode, dockspaceSize);
 
-        // Split: left column (Hierarchy) and right remainder.
+        // T5 layout: Project + Hierarchy in the left column (stacked),
+        // Inspector on the right, Console + Tools split across the bottom,
+        // Scene View in the central remainder.
+        // Split: left column (Hierarchy/Project) and right remainder.
         ImGuiID leftId = ImGui::DockBuilderSplitNode(
             rootNode, ImGuiDir_Left, 0.20f, nullptr, &rootNode);
         // Split right remainder: right column (Inspector) and central remainder.
         ImGuiID rightId = ImGui::DockBuilderSplitNode(
             rootNode, ImGuiDir_Right, 0.25f, nullptr, &rootNode);
-        // Split central remainder: bottom row (Tools placeholder for bottom region)
-        // and top (Scene View).
+        // Split central remainder: bottom row (Console/Tools) and top (Scene View).
         ImGuiID bottomId = ImGui::DockBuilderSplitNode(
             rootNode, ImGuiDir_Down, 0.25f, nullptr, &rootNode);
+        // Split the bottom row: Console left, Tools right.
+        ImGuiID consoleId = ImGui::DockBuilderSplitNode(
+            bottomId, ImGuiDir_Left, 0.5f, nullptr, &bottomId);
 
         ImGui::DockBuilderDockWindow(kHierarchyWindowName, leftId);
+        ImGui::DockBuilderDockWindow(kProjectWindowName, leftId);
         ImGui::DockBuilderDockWindow(kInspectorWindowName, rightId);
         ImGui::DockBuilderDockWindow(kToolsWindowName, bottomId);
+        ImGui::DockBuilderDockWindow(kConsoleWindowName, consoleId);
         ImGui::DockBuilderDockWindow(kSceneWindowName, rootNode);
 
         ImGui::DockBuilderFinish(kDefaultDockspaceId);
@@ -348,7 +357,7 @@ namespace editor
             camera_.Update(viewData.cameraInput, dtSeconds);
         }
 
-        hierarchy_.Draw(scene, selectedEntity_);
+        hierarchy_.Draw(scene, selectedEntity_, commandHandler_);
         inspector_.Draw(scene, selectedEntity_);
 
 #if DX11_WITH_IMGUI
@@ -359,7 +368,20 @@ namespace editor
 
         // T4: menu bar is drawn by ImGui's main menu bar system.
         // T4: toolbar is drawn in BeginFrame() inside a dedicated window.
-        // T4: panels are drawn here (hierarchy, inspector, scene view, tools).
+        // T4/T5: panels are drawn here (hierarchy, inspector, scene view, tools,
+        //        project, console).
+
+        if (ImGui::Begin("Project"))
+        {
+            projectPanel_.Draw(projectCallbacks_);
+        }
+        ImGui::End();
+
+        if (ImGui::Begin("Console"))
+        {
+            consolePanel_.Draw();
+        }
+        ImGui::End();
 
         if (ImGui::Begin("Tools"))
         {
