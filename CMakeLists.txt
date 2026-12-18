@@ -47,6 +47,12 @@ function(mlx_copy_runtime_content target_name)
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/assets"
             "$<TARGET_FILE_DIR:${target_name}>/assets"
+        # Editor UI font (ED-01 refinement): the editor loads the bundled
+        # DejaVu Sans at runtime; ship it next to the executable (its own
+        # directory is resolved relative to the exe path, not the CWD).
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/third_party/fonts/DejaVuSans.ttf"
+            "$<TARGET_FILE_DIR:${target_name}>/DejaVuSans.ttf"
     )
 endfunction()
 
@@ -165,6 +171,8 @@ target_link_libraries(mlx_editor PUBLIC
     third_party_imguizmo
     comdlg32
     comctl32
+    shell32
+    ole32
 )
 
 add_executable(mlx_launcher WIN32

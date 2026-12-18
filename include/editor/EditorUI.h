@@ -165,6 +165,24 @@ namespace editor
         void DrawSwitchProjectModal();
         void HandleKeyboardShortcuts(scene::Scene& scene);
 
+        // T6: layout persistence (ini under %LOCALAPPDATA%). Resolve the
+        // ini path, validate an existing ini file (corrupt -> warn + delete
+        // so the default layout applies), and save the ini on shutdown.
+        void ArmIniSettings();
+        void SaveIniSettingsToDisk() const;
+        static std::string ResolveLayoutIniPath();
+        static bool ValidateIniFile(const std::string& path);
+
+        // Refinement: load the bundled DejaVu Sans TTF (16px + 13px/19px
+        // sizes) anchored on the executable directory; falls back to the
+        // default font when the file is missing or cannot be parsed.
+        // Returns true when the bundled font was applied.
+        bool LoadEditorFont();
+        // Refinement: first-launch only -- make Project the active tab of the
+        // bottom tab node once the dock node graph exists (DockBuilderFinish
+        // creates the tab bar but leaves selection empty).
+        void EnsureProjectTabSelected();
+
         struct Notification
         {
             std::string text;
@@ -190,12 +208,14 @@ namespace editor
         bool wantsCaptureMouse_ = false;
         bool wantsCaptureKeyboard_ = false;
         bool defaultLayoutBuilt_ = false;
+        bool pendingProjectTabSelect_ = false;
         float centralNodeX_ = 0.0f;
         float centralNodeY_ = 0.0f;
         float centralNodeWidth_ = 0.0f;
         float centralNodeHeight_ = 0.0f;
         bool hasCentralNodeRect_ = false;
         EditorCommandHandler commandHandler_{};
+        std::string layoutIniPath_{};
         bool switchProjectModalOpen_ = false;
         SwitchProjectModalAction pendingAction_ = SwitchProjectModalAction::None;
         char projectNameBuffer_[128] = {};

@@ -1,8 +1,14 @@
 #include "editor/EditorUI.h"
 
 #include <windows.h>
+#include <shlobj.h>
+#include <knownfolders.h>
+#include <objbase.h>
+
+#include <filesystem>
 
 #include "core/Logger.h"
+#include "core/Paths.h"
 #include "editor/ImGuiSupport.h"
 #include "renderer/Dx11Context.h"
 #include "scene/components/CameraComponent.h"
@@ -44,11 +50,145 @@ namespace editor
         constexpr float kToolbarHeight = 32.0f;
         constexpr float kStatusBarHeight = 24.0f;
 
+        // T6: layout ini lives under %LOCALAPPDATA%/MLX/Engine/ (never the
+        // exe dir; see planning D4). imgui's default "imgui.ini" is CWD-
+        // relative (imgui.cpp:1765), so io.IniFilename is overridden in
+        // ArmIniSettings() before the first NewFrame.
+        constexpr const char* kIniSubdir = "MLX\\Engine";
+        constexpr const char* kIniFileName = "editor_layout.ini";
+
+        std::string WideToUtf8(const wchar_t* text)
+        {
+            if (text == nullptr)
+            {
+                return {};
+            }
+            const int count = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
+            if (count <= 0)
+            {
+                return {};
+            }
+            std::string out(static_cast<size_t>(count), '\0');
+            WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), count, nullptr, nullptr);
+            if (!out.empty() && out.back() == '\0')
+            {
+                out.pop_back();
+            }
+            return out;
+        }
+
+        // Ensure the directory for path exists (creates MLX\Engine and any
+        // missing parents). Returns false on failure (ini then stays off).
+        bool EnsureDirectoryForFile(const std::string& path)
+        {
+            size_t separator = path.find_last_of("\\/");
+            if (separator == std::string::npos || separator == 0)
+            {
+                return true;
+            }
+            std::string dir = path.substr(0, separator);
+            size_t start = 0;
+            while (start < dir.size())
+            {
+                const size_t next = dir.find('\\', start);
+                const size_t end = (next == std::string::npos) ? dir.size() : next;
+                const std::string part = dir.substr(start, end - start);
+                if (!part.empty())
+                {
+                    if (!CreateDirectoryA(dir.substr(0, end).c_str(), nullptr) &&
+                        GetLastError() != ERROR_ALREADY_EXISTS)
+                    {
+                        return false;
+                    }
+                }
+                start = end + 1;
+            }
+            return true;
+        }
+
+        // T6 criterion 4: corrupt/invalid ini -> default layout + logged
+        // warning + self-healing delete. A non-empty file with no "[Window]"
+        // and no "[Docking]" section carries no settings imgui could parse,
+        // so we discard it before imgui reads it. Malformed-but-real content
+        // is passed through imgui's zero-tolerance parser (bad lines skipped
+        // silently -> default layout applies, no crash).
+        bool IniFileLooksCorrupt(const std::string& path)
+        {
+            FILE* file = nullptr;
+            if (fopen_s(&file, path.c_str(), "rb") != 0 || file == nullptr)
+            {
+                return false; // No ini file (first run): nothing to validate.
+            }
+
+            std::string content;
+            char buffer[4096];
+            size_t readCount = 0;
+            while ((readCount = fread(buffer, 1, sizeof(buffer), file)) > 0)
+            {
+                content.append(buffer, readCount);
+            }
+            fclose(file);
+
+            if (content.empty())
+            {
+                return false; // Empty file: imgui loads nothing -> default layout.
+            }
+            return content.find("[Window]") == std::string::npos &&
+                   content.find("[Docking]") == std::string::npos;
+        }
+
         ImVec4 RgbToVec4(unsigned char r, unsigned char g, unsigned char b, float a = 1.0f)
         {
             return ImVec4(r / 255.0f, g / 255.0f, b / 255.0f, a);
         }
 #endif
+    }
+
+    bool EditorUI::LoadEditorFont()
+    {
+#if DX11_WITH_IMGUI
+        // Anchor on the executable directory (CMake copies DejaVuSans.ttf
+        // next to each target) instead of the process CWD, so the font is
+        // found regardless of where the editor is launched from.
+        const std::string fontPath = core::Paths::ExeDirectory() + "/DejaVuSans.ttf";
+        if (!core::Paths::ResolveDataPath(fontPath).empty())
+        {
+            // ResolveDataPath returns the input unchanged when nothing
+            // exists; only accept absolute candidates that actually exist.
+            const std::filesystem::path candidate(fontPath);
+            if (!std::filesystem::exists(candidate))
+            {
+                LOG_WARN("EditorUI", "LoadEditorFont", "font file not found: " + fontPath);
+                return false;
+            }
+
+            // Glyph ranges are unnecessary with RendererHasTextures backends
+            // (DX11 honors them); NULL keeps the full range default.
+            ImFontConfig cfg{};
+            cfg.SizePixels = 16.0f;
+            ImFont* font = ImGui::GetIO().Fonts->AddFontFromFileTTF(
+                fontPath.c_str(), cfg.SizePixels, &cfg, nullptr);
+            if (font == nullptr)
+            {
+                LOG_WARN("EditorUI", "LoadEditorFont", "failed to load " + fontPath + "; keeping default font");
+                return false;
+            }
+
+            // Extra sizes for small (13px) and large (19px) UI text.
+            ImFontConfig smallCfg{};
+            smallCfg.SizePixels = 13.0f;
+            ImGui::GetIO().Fonts->AddFontFromFileTTF(
+                fontPath.c_str(), smallCfg.SizePixels, &smallCfg, nullptr);
+            ImFontConfig largeCfg{};
+            largeCfg.SizePixels = 19.0f;
+            ImGui::GetIO().Fonts->AddFontFromFileTTF(
+                fontPath.c_str(), largeCfg.SizePixels, &largeCfg, nullptr);
+
+            LOG_INFO("EditorUI", "LoadEditorFont", "loaded " + fontPath);
+            return true;
+        }
+#endif
+        return false;
     }
 
     void EditorUI::ApplyEditorTheme()
@@ -91,9 +231,10 @@ namespace editor
         colors[ImGuiCol_CheckMark] = selection;
         colors[ImGuiCol_SliderGrab] = selection;
         colors[ImGuiCol_SliderGrabActive] = selection;
-        colors[ImGuiCol_Button] = panel;
+        colors[ImGuiCol_Button] = ImVec4(
+            panel.x * 1.25f, panel.y * 1.25f, panel.z * 1.25f, panel.w);
         colors[ImGuiCol_ButtonHovered] = ImVec4(
-            panel.x * 1.2f, panel.y * 1.2f, panel.z * 1.2f, panel.w);
+            panel.x * 1.55f, panel.y * 1.55f, panel.z * 1.55f, panel.w);
         colors[ImGuiCol_ButtonActive] = selection;
         colors[ImGuiCol_Header] = ImVec4(panel.x * 1.1f, panel.y * 1.1f, panel.z * 1.1f, 1.0f);
         colors[ImGuiCol_HeaderHovered] = selection;
@@ -104,9 +245,17 @@ namespace editor
         colors[ImGuiCol_ResizeGripActive] = selection;
         colors[ImGuiCol_Tab] = toolbar;
         colors[ImGuiCol_TabHovered] = selection;
+        // Tab bar unfocused: dimmed tabs stay dark, selected tab stays panel
+        // colored. Both selected states draw an accent overline so the active
+        // tab is identified even when the tab bar has no focus.
         colors[ImGuiCol_TabSelected] = panel;
-        colors[ImGuiCol_TabDimmed] = toolbar;
+        colors[ImGuiCol_TabSelectedOverline] = ImVec4(
+            selection.x, selection.y, selection.z, 1.0f);
+        colors[ImGuiCol_TabDimmed] = ImVec4(
+            toolbar.x * 0.85f, toolbar.y * 0.85f, toolbar.z * 0.85f, 1.0f);
         colors[ImGuiCol_TabDimmedSelected] = panel;
+        colors[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(
+            selection.x, selection.y, selection.z, 0.85f);
         colors[ImGuiCol_DockingPreview] = ImVec4(selection.x, selection.y, selection.z, 0.7f);
         colors[ImGuiCol_DockingEmptyBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
         colors[ImGuiCol_PlotLines] = selection;
@@ -131,6 +280,10 @@ namespace editor
         style.IndentSpacing = 18.0f;
         style.ScrollbarSize = 12.0f;
         style.GrabMinSize = 10.0f;
+        // Refinement: thicker overline and a fixed tab-bar height make the
+        // active tab unmistakable and keep tab bars aligned across docks.
+        style.TabBarOverlineSize = 2.0f;
+        style.TabBarBorderSize = 1.0f;
         style.WindowBorderSize = 1.0f;
         style.FrameBorderSize = 0.0f;
         style.TabBorderSize = 0.0f;
@@ -142,20 +295,22 @@ namespace editor
 #if DX11_WITH_IMGUI
         // One-time default layout. Stable IDs; not rebuilt per frame.
         // T4: Dockspace occupies the region between toolbar (top) and status bar (bottom).
-        // Proportions per spec (T5 refined):
-        //   Hierarchy ~20% left, Inspector ~25% right (full height),
-        //   bottom region spanning Hierarchy + Scene View width holding
-        //   Project/Console/Tools as one tab node (25% height),
-        //   Scene View central remainder.
+        // Proportions per spec (refined for the ED-01 distribution review):
+        //   Hierarchy ~20% total width, left column, full height,
+        //   Inspector ~25% right (full height),
+        //   bottom region holding Project/Console/Tools as one tab node
+        //   (25% height), spanning the full width of Hierarchy + Scene View
+        //   (~75% total), Scene View as the central remainder.
         //
-        // The dockspace node is created by DockSpace() in BeginFrame() with the
-        // same ID. DockBuilderSplitNode/DockWindow only work BEFORE DockSpace(),
-        // so we build on the first frame before DockSpace() has consumed the ID.
+        // The dockspace node is created by DockSpace() in BeginFrame() with
+        // the same ID. DockBuilderSplitNode/DockWindow only work BEFORE
+        // DockSpace(), so we build on the first frame before DockSpace() has
+        // consumed the ID.
         ImGui::DockBuilderRemoveNode(kDefaultDockspaceId);
 
         ImGuiID rootNode = ImGui::DockBuilderAddNode(
             kDefaultDockspaceId, ImGuiDockNodeFlags_DockSpace);
-        
+
         // T4: Use the dockspace host window size (below toolbar, above status bar).
         const ImGuiViewport* viewport = ImGui::GetMainViewport();
         const ImVec2 dockspaceSize(
@@ -163,32 +318,94 @@ namespace editor
             viewport->WorkSize.y - kToolbarHeight - kStatusBarHeight);
         ImGui::DockBuilderSetNodeSize(rootNode, dockspaceSize);
 
-        // T5 layout (refined per ED-01 review):
-        //   Hierarchy ~20% left, Inspector ~25% right (both full height),
-        //   bottom region spanning Hierarchy + Scene View width holding
-        //   Project/Console/Tools as one tab node, Scene View central.
-        // Split: left column (Hierarchy) and right remainder.
-        ImGuiID leftId = ImGui::DockBuilderSplitNode(
-            rootNode, ImGuiDir_Left, 0.20f, nullptr, &rootNode);
-        // Split right remainder: right column (Inspector) and central remainder.
+        // ED-01 refinement: split order matters. The bottom region must span
+        // the full width of Hierarchy + Scene View, so the Down split has to
+        // happen BEFORE the Left split:
+        //   1. Right: Inspector (~25% of the full width), full height.
+        //   2. Down: bottom tab node (25% of the remaining height), spanning
+        //      the whole remaining width (Hierarchy + Scene View + Inspector
+        //      columns); the Inspector docked above it keeps full height.
+        //   3. Left: Hierarchy (~26.67% of the remaining width ~= 20% of the
+        //      total width), full height of the remainder.
         ImGuiID rightId = ImGui::DockBuilderSplitNode(
             rootNode, ImGuiDir_Right, 0.25f, nullptr, &rootNode);
-        // Split central remainder: bottom tab row (Project/Console/Tools) and
-        // top (Scene View).
         ImGuiID bottomId = ImGui::DockBuilderSplitNode(
             rootNode, ImGuiDir_Down, 0.25f, nullptr, &rootNode);
+        ImGuiID leftId = ImGui::DockBuilderSplitNode(
+            rootNode, ImGuiDir_Left, 0.2667f, nullptr, &rootNode);
 
         ImGui::DockBuilderDockWindow(kHierarchyWindowName, leftId);
         ImGui::DockBuilderDockWindow(kInspectorWindowName, rightId);
         ImGui::DockBuilderDockWindow(kSceneWindowName, rootNode);
-        // Project/Console/Tools share one bottom node: ImGui creates tab nodes
-        // automatically when windows dock into the same node.
+        // Project/Console/Tools share one bottom node: ImGui creates tab
+        // windows automatically when windows dock into the same node. Dock
+        // order determines the tab order.
         ImGui::DockBuilderDockWindow(kProjectWindowName, bottomId);
         ImGui::DockBuilderDockWindow(kConsoleWindowName, bottomId);
         ImGui::DockBuilderDockWindow(kToolsWindowName, bottomId);
 
         ImGui::DockBuilderFinish(kDefaultDockspaceId);
+        // The tab bar exists but no tab is selected yet (selection happens in
+        // DockNodeUpdateTabBar on the next frame). Request the Project tab to
+        // be selected; EnsureProjectTabSelected() applies it once the node
+        // graph is ready (first launch / Reset Layout only).
+        pendingProjectTabSelect_ = true;
         defaultLayoutBuilt_ = true;
+#endif
+    }
+
+    // Refinement: on first launch (and after Reset Layout) the bottom node's
+    // tab bar is created empty; DockNodeUpdateTabBar defaults the selection to
+    // Tabs.back() (Tools) on the first frame the tabs appear. To satisfy the
+    // spec ("Project initially active"), pre-select the Project tab bar once
+    // the dock node graph exists: DockNodeUpdateTabBar's recreated-tab-bar
+    // branch then applies node->SelectedTabId (Project) instead of the default.
+    // Runs only while pendingProjectTabSelect_ is set, so restored layouts
+    // (ini) and later frame updates are untouched.
+    void EditorUI::EnsureProjectTabSelected()
+    {
+#if DX11_WITH_IMGUI
+        if (!pendingProjectTabSelect_)
+        {
+            return;
+        }
+
+        ImGuiWindow* projectWindow = ImGui::FindWindowByName(kProjectWindowName);
+        if (projectWindow == nullptr)
+        {
+            return; // Panel not begun yet; retry next frame.
+        }
+
+        // The window binds to its dock node in BeginDocked() ->
+        // DockContextBindNodeToWindow(), which runs after Begin() sets
+        // LastFrameActive (imgui.cpp:8165). A window whose DockNode is still
+        // null was created before the split graph was ready; wait.
+        ImGuiDockNode* bottomNode = projectWindow->DockNode;
+        if (bottomNode == nullptr)
+        {
+            return;
+        }
+
+        // Wait until all three bottom-node windows are bound, then select
+        // the Project tab. DockNodeUpdateTabBar's recreated-tab-bar branch
+        // applies node->SelectedTabId when the tab exists; the ini-restore
+        // branch reads SelectedTabId back at load, so this write only affects
+        // the default-layout first frames.
+        int boundCount = 0;
+        for (ImGuiWindow* window : bottomNode->Windows)
+        {
+            if (window != nullptr && window->DockNode == bottomNode)
+            {
+                ++boundCount;
+            }
+        }
+        if (boundCount < 3)
+        {
+            return;
+        }
+
+        bottomNode->SelectedTabId = projectWindow->TabId;
+        pendingProjectTabSelect_ = false;
 #endif
     }
 
@@ -218,6 +435,120 @@ namespace editor
         return true;
     }
 
+    // T6: resolve %LOCALAPPDATA%/MLX/Engine/editor_layout.ini via
+    // SHGetKnownFolderPath(FOLDERID_LocalAppData). Fallbacks:
+    // GetEnvironmentVariable("LOCALAPPDATA"); last resort -> no ini
+    // (ImGui default layout only). Never the exe dir (planning D4).
+    std::string EditorUI::ResolveLayoutIniPath()
+    {
+        std::wstring localAppData;
+
+        wchar_t* knownPath = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &knownPath)) &&
+            knownPath != nullptr)
+        {
+            localAppData = knownPath;
+            CoTaskMemFree(knownPath);
+        }
+
+        if (localAppData.empty())
+        {
+            wchar_t buffer[MAX_PATH] = {};
+            const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, MAX_PATH);
+            if (length > 0 && length < MAX_PATH)
+            {
+                localAppData = buffer;
+            }
+        }
+
+        if (localAppData.empty())
+        {
+            LOG_WARN("EditorUI", "ResolveLayoutIniPath",
+                "LOCALAPPDATA could not be resolved; layout persistence disabled (default layout only).");
+            return {};
+        }
+
+        std::string path = WideToUtf8(localAppData.c_str());
+        if (path.empty())
+        {
+            return {};
+        }
+        if (path.back() != '\\' && path.back() != '/')
+        {
+            path += '\\';
+        }
+        path += kIniSubdir;
+        path += '\\';
+        path += kIniFileName;
+        return path;
+    }
+
+    // T6: validate an existing ini file. Corrupt (no parseable sections) ->
+    // warn + self-healing delete; imgui then starts with the default layout.
+    bool EditorUI::ValidateIniFile(const std::string& path)
+    {
+        if (path.empty())
+        {
+            return false;
+        }
+        if (!IniFileLooksCorrupt(path))
+        {
+            return true;
+        }
+
+        LOG_WARN("EditorUI", "ValidateIniFile",
+            "Layout ini appears corrupt or empty; discarding it and starting with the default layout.");
+        DeleteFileA(path.c_str());
+        return false;
+    }
+
+    // T6: arm io.IniFilename with the absolute LOCALAPPDATA path. Called from
+    // Initialize() before any NewFrame; safe to re-arm on re-initialization
+    // (OnReturnToProjectBrowser calls Shutdown + Initialize again).
+    void EditorUI::ArmIniSettings()
+    {
+        layoutIniPath_ = ResolveLayoutIniPath();
+        if (layoutIniPath_.empty())
+        {
+            ImGui::GetIO().IniFilename = nullptr;
+            return;
+        }
+
+        if (!EnsureDirectoryForFile(layoutIniPath_))
+        {
+            LOG_WARN("EditorUI", "ArmIniSettings",
+                "Could not create the ini directory (" + layoutIniPath_ +
+                "); layout persistence disabled.");
+            layoutIniPath_.clear();
+            ImGui::GetIO().IniFilename = nullptr;
+            return;
+        }
+
+        ValidateIniFile(layoutIniPath_);
+
+        // imgui reads the file on the first frame (UpdateSettings,
+        // imgui.cpp:16663) and auto-saves after IniSavingRate; explicit
+        // saves happen in RebuildDockLayout() and Shutdown().
+        ImGui::GetIO().IniFilename = layoutIniPath_.c_str();
+        LOG_INFO("EditorUI", "ArmIniSettings", "Layout ini armed: " + layoutIniPath_);
+    }
+
+    // T6: persist the current layout. Safe no-op when the ini path is unset
+    // or the ImGui context is gone (Shutdown may run twice via
+    // OnReturnToProjectBrowser).
+    void EditorUI::SaveIniSettingsToDisk() const
+    {
+#if DX11_WITH_IMGUI
+        if (layoutIniPath_.empty())
+        {
+            return;
+        }
+        ImGui::SaveIniSettingsToDisk(layoutIniPath_.c_str());
+#else
+        (void)this;
+#endif
+    }
+
     bool EditorUI::Initialize(core::Window& window, renderer::IRenderContext& context)
     {
         window_ = &window;
@@ -235,6 +566,15 @@ namespace editor
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 
+        // T6: override the CWD-relative default ini path with the absolute
+        // LOCALAPPDATA path before the first NewFrame (UpdateSettings loads
+        // it on the first frame, imgui.cpp:16663).
+        ArmIniSettings();
+
+        // Refinement: replace the pixelated default font with the bundled
+        // DejaVu Sans TTF before the first NewFrame builds the atlas.
+        LoadEditorFont();
+
         ApplyEditorTheme();
         ImGui_ImplWin32_Init(window.GetHandle());
         ImGui_ImplDX11_Init(
@@ -249,9 +589,16 @@ namespace editor
     void EditorUI::Shutdown()
     {
 #if DX11_WITH_IMGUI
+        // T6: persist the layout before tearing the ImGui context down.
+        // SaveIniSettingsToDisk() resets SettingsDirtyTimer; imgui's
+        // DestroyContext would also auto-save (imgui.cpp:4764) when the
+        // ini was loaded, but we save explicitly to guarantee the file
+        // reflects the final state even if nothing was marked dirty.
+        SaveIniSettingsToDisk();
         ImGui_ImplDX11_Shutdown();
         ImGui_ImplWin32_Shutdown();
         ImGui::DestroyContext();
+        layoutIniPath_.clear();
 #endif
     }
 
@@ -332,11 +679,20 @@ namespace editor
 
     // T4: request a dock layout rebuild; the layout is rebuilt on the next
     // BeginFrame (BuildDefaultDockLayout runs again).
+    // T6 (D5): Reset Layout also clears the in-memory ini settings (window
+    // positions + dock node graph) and rewrites the ini immediately so the
+    // persisted state reflects the reset (observable criterion 3).
     void EditorUI::RebuildDockLayout()
     {
 #if DX11_WITH_IMGUI
+        ImGui::ClearIniSettings();
         ImGui::DockBuilderRemoveNode(kDefaultDockspaceId);
         defaultLayoutBuilt_ = false;
+        // Refinement: after a reset the default layout is rebuilt on the next
+        // frame; re-arm the first-launch Project tab selection so the rebuilt
+        // bottom tab node also defaults to Project.
+        pendingProjectTabSelect_ = true;
+        SaveIniSettingsToDisk();
 #endif
     }
 
@@ -363,6 +719,11 @@ namespace editor
         inspector_.Draw(scene, selectedEntity_);
 
 #if DX11_WITH_IMGUI
+        // Refinement (first launch / Reset Layout only): select the Project tab
+        // of the bottom tab node as soon as its tab bar exists, so the dock
+        // tab bar defaults to Project instead of the last window (Tools).
+        EnsureProjectTabSelected();
+
         wantsCaptureMouse_ = ImGui::GetIO().WantCaptureMouse;
         wantsCaptureKeyboard_ = ImGui::GetIO().WantCaptureKeyboard;
 

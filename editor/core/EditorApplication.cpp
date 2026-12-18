@@ -72,7 +72,7 @@ namespace editor
         // Build marker: grep "build marker" in log/engine.log to identify which
         // exe is actually running. Stale desktop exes produced mixed, confusing
         // logs; an absent marker means an older build is running.
-        LOG_INFO("EditorApplication", "OnInitialize", "build marker: 2026-12-18.v8 dock-refine-modal");
+        LOG_INFO("EditorApplication", "OnInitialize", "build marker: 2026-12-18.v10 layout-default-fix-font-refinement");
         LOG_DEBUG("EditorApplication", "OnInitialize", "start");
 
         if (!SelectProjectAndLoadScene())
