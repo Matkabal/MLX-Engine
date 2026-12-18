@@ -238,3 +238,18 @@ To check frame rate and performance:
 - Keep changes minimal and surgical; do not expand scope without user approval.
 - No commits/pushes without explicit user approval; show the diff first.
 - Verify by execution when possible; distinguish DIRECT/INFERRED/UNVERIFIED.
+
+## Commit/Push Policy (DIRECT)
+- **Quando o usuário solicitar commit/push:** Commitar e dar push no remote `github` 
+  (https://github.com/Matkabal/MLX-Engine.git) na branch `master`.
+- **Token:** Usar a variável de ambiente `GITHUB_TOKEN` já configurada ou o token
+  embutido na URL do remote `github`.
+- **Comando padrão:**
+  ```bash
+  git add <arquivos>
+  git commit -m "mensagem"
+  git push github master
+  ```
+- **Exceção:** Se o usuário especificar outro remote ou branch, seguir a instrução.
+- **Nota:** O remote `origin` aponta para `/opt/mlxengine/MLX-Engine` (clone local);
+  o push padrão é para `github` salvo indicação contrária.
