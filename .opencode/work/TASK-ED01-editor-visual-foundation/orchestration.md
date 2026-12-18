@@ -13,7 +13,7 @@ files + handoffs are the working records.
 | ED-01-T3 | Dark theme + DockingEnable + main dockspace (Scene center) | COMPLETED (2026-12-16, aef14a4) | handoffs/ED-01-T3.md |
 | ED-01-T4 | Menu bar / toolbar / status bar / notifications | COMPLETED (2026-12-16) — graphical validation pending | handoffs/ED-01-T4.md |
 | ED-01-T5 | Dockable panels Project/Hierarchy/Inspector/Console (+ Logger sink) | COMPLETED (2026-12-18) — build + tests pass; graphical validation confirmed on Windows | handoffs/ED-01-T5.md |
-| ED-01-T6 | Layout persistence (config path) + Reset Layout + recovery | NOT_STARTED | handoffs/ED-01-T6.md |
+| ED-01-T6 | Layout persistence (config path) + Reset Layout + recovery + default-layout/font/theme refinement | COMPLETED (2026-12-18) — build + native tests + T6 harness 20/20 + geometry probe 15/15 pass; graphical/Wine smoke = pending gate | handoffs/ED-01-T6.md |
 | ED-01-T7 | Verification (native tests, MinGW build, Wine smoke) + final report | NOT_STARTED | handoffs/ED-01-T7.md |
 
 ## Rules
@@ -27,4 +27,4 @@ files + handoffs are the working records.
 - Build artifacts copied to Windows desktop per user workflow (AGENTS.md convention).
 
 ## Current milestone
-T5 completed (2026-12-18) + refinement (dock layout restructure + Switch Project modal) validated on Windows. All code/build acceptance checks met. Uncommitted refinement diff pending user approval for commit. Next: ED-01-T6 (layout persistence) or user-directed follow-up.
+T6 completed + refined (2026-12-18): ini persistence under %LOCALAPPDATA%/MLX/Engine/editor_layout.ini, corrupt-ini recovery, Reset Layout rewrite; then default-layout fix (bottom tab region spans full width under Hierarchy+Scene, Inspector right full-height), DejaVu Sans font vendored, theme polish. MinGW build + native tests pass; T6 harness 20/20 + geometry probe 15/15 pass; deployed exe + font current (hash-verified). Uncommitted diff pending user approval for commit. Graphical/Wine smoke = pending gate (no X server). Next: ED-01-T7 (final verification) or user-directed follow-up.
