@@ -643,24 +643,57 @@ namespace assets
             
             // REQ-003: Atomic replace using rename
             // On Windows, std::filesystem::rename may fail if destination exists
-            // Use rename with error handling; on failure, try remove + rename or report error
+            // (e.g. destination is a directory: ERROR_ACCESS_DENIED).
+            // Keep the original rename error_code intact for diagnostics; use a
+            // separate error_code for cleanup so the failure message is not
+            // overwritten by the cleanup result (MSVC STL reuses/sets success
+            // text when the secondary operation succeeds).
             fs::rename(tempPath, destPath, ec);
             if (ec)
             {
-                // If rename failed, try to clean up temp file
-                fs::remove(tempPath, ec);
-                
+                const std::string renameErrorMessage = ec.message();
+
+                // If rename failed, try to clean up temp file without
+                // disturbing the reported error.
+                std::error_code cleanupEc;
+                fs::remove(tempPath, cleanupEc);
+
                 if (outError)
                 {
-                    *outError = "Failed to replace scene file: " + scenePath + " (" + ec.message() + ")";
+                    *outError = "Failed to replace scene file: " + scenePath + " (" + renameErrorMessage + ")";
                 }
-                LOG_ERROR("SceneRepository", "SaveScene", "rename failed from " + tempPath.string() + " to " + destPath.string() + ": " + ec.message());
+                LOG_ERROR("SceneRepository", "SaveScene", "rename failed from " + tempPath.string() + " to " + destPath.string() + ": " + renameErrorMessage);
                 return false;
             }
             
             // Success: temp file is now the destination
             tempFileCreated = false; // Prevent cleanup in catch block
-            
+
+            // Post-condition check: destination must exist as a regular file.
+            // Guards against platform-specific rename semantics where the
+            // operation reports success but the destination was not replaced
+            // (observed with MSVC STL when the destination path pre-exists as
+            // a directory in some code paths).
+            std::error_code statEc;
+            fs::file_status destStatus = fs::status(destPath, statEc);
+            if (statEc || !fs::is_regular_file(destStatus))
+            {
+                // Rename reported success but destination is not a regular
+                // file — treat as failure, clean up temp if still present.
+                if (fs::exists(tempPath))
+                {
+                    std::error_code cleanupEc;
+                    fs::remove(tempPath, cleanupEc);
+                }
+
+                if (outError)
+                {
+                    *outError = "Failed to replace scene file: " + scenePath + " (destination is not a regular file after rename)";
+                }
+                LOG_ERROR("SceneRepository", "SaveScene", "post-rename check failed: destination " + destPath.string() + " is not a regular file");
+                return false;
+            }
+
             return true;
         }
         catch (const std::exception& ex)

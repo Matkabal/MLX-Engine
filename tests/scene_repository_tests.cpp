@@ -119,9 +119,12 @@ bool RunSceneRepositoryTests()
         }
         
         // Verify file was updated (should contain "Updated")
-        std::ifstream in(scenePath);
-        std::string content((std::istreambuf_iterator<char>(in)),
-                             std::istreambuf_iterator<char>());
+        std::string content;
+        {
+            std::ifstream in(scenePath);
+            content.assign((std::istreambuf_iterator<char>(in)),
+                           std::istreambuf_iterator<char>());
+        } // in closed before cleanup — Windows sharing violation guard
         if (content.find("Updated") == std::string::npos)
         {
             throw std::runtime_error("T8-05-TEST-002: File not updated correctly");
@@ -289,13 +292,28 @@ bool RunSceneRepositoryTests()
             throw std::runtime_error("T8-05-TEST-008: Initial save failed: " + error);
         }
         
-        // Save original content for comparison
-        std::ifstream inOriginal(scenePath);
-        std::string originalContent((std::istreambuf_iterator<char>(inOriginal)),
-                                     std::istreambuf_iterator<char>());
-        
+        // Save original content for comparison.
+        // IMPORTANT: close the stream explicitly before any remove/rename —
+        // on Windows an open ifstream keeps a sharing violation on the file
+        // (ERROR_SHARING_VIOLATION = "file in use by another process"), while
+        // POSIX allows unlink of an open file. Scoping the read guarantees
+        // identical behavior on both platforms.
+        std::string originalContent;
+        {
+            std::ifstream inOriginal(scenePath);
+            originalContent.assign((std::istreambuf_iterator<char>(inOriginal)),
+                                    std::istreambuf_iterator<char>());
+        } // inOriginal closed here
+
         // Attempt a save that will fail (destination is directory)
-        std::filesystem::remove(scenePath);
+        {
+            std::error_code removeEc;
+            std::filesystem::remove(scenePath, removeEc);
+            if (removeEc)
+            {
+                throw std::runtime_error("T8-05-TEST-008: Failed to remove original file before test setup: " + removeEc.message());
+            }
+        }
         std::filesystem::create_directories(scenePath);
         
         std::vector<assets::SceneObjectSpec> newObjects;
