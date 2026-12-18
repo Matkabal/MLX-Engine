@@ -154,6 +154,10 @@ namespace ecs
         template <typename T>
         bool Has(Entity entity) const
         {
+            if (!entityManager_.IsAlive(entity))
+            {
+                return false;
+            }
             const auto* storage = FindStorage<T>();
             return storage ? storage->Has(entity) : false;
         }
@@ -161,6 +165,10 @@ namespace ecs
         template <typename T>
         T* Get(Entity entity)
         {
+            if (!entityManager_.IsAlive(entity))
+            {
+                return nullptr;
+            }
             auto* storage = FindStorage<T>();
             return storage ? storage->Get(entity) : nullptr;
         }
@@ -168,6 +176,10 @@ namespace ecs
         template <typename T>
         const T* Get(Entity entity) const
         {
+            if (!entityManager_.IsAlive(entity))
+            {
+                return nullptr;
+            }
             const auto* storage = FindStorage<T>();
             return storage ? storage->Get(entity) : nullptr;
         }
@@ -175,6 +187,10 @@ namespace ecs
         template <typename T>
         void Remove(Entity entity)
         {
+            if (!entityManager_.IsAlive(entity))
+            {
+                return;
+            }
             auto* storage = FindStorage<T>();
             if (storage)
             {

@@ -3,6 +3,7 @@
 
 bool RunEcsWorldTests();
 bool RunSceneAssetTests();
+bool RunLegacyEcsTests();
 
 int main()
 {
@@ -13,6 +14,10 @@ int main()
             return 1;
         }
         if (!RunSceneAssetTests())
+        {
+            return 1;
+        }
+        if (!RunLegacyEcsTests())
         {
             return 1;
         }

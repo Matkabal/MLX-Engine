@@ -1,7 +1,7 @@
 # T8 — Engine Hardening
 
-**Estado:** PLANEJADA — nenhuma subtarefa foi iniciada.  
-**Baseline documental:** worktree em `0e43a1b18b581020d4d8c0c32d7476c806d74b9c`, com alterações locais preexistentes da ED-01 preservadas.  
+**Estado:** PLANEJADA — T8-01 e T8-02 executadas e concluídas em 2026-12-18 (em revisão do proprietário). Demais subtarefas não iniciadas.  
+**Baseline documental:** planejamento congelado em `0e43a1b18b581020d4d8c0c32d7476c806d74b9c`; baseline executado por T8-01 em `246d9f1982704882c4c36c74f6c7ce67375d3a1b` (2026-12-18), com alterações locais preexistentes da ED-01 preservadas.  
 **Objetivo:** corrigir somente defeitos e riscos técnicos comprovados, preservar a fundação visual da ED-01 e preparar uma base confiável antes do planejamento da T9 (DX12) e da ED-02 (Scene View).
 
 ## Escopo e limites
@@ -14,8 +14,8 @@ Invariantes da ED-01: Hierarchy à esquerda; Scene View central; Inspector à di
 
 | Ordem | Subtarefa | Prioridade | Estado | Dependência obrigatória |
 |---:|---|---|---|---|
-| 1 | [T8-01](tasks/T8-01.md) Baseline e reprodução | Alta | PENDENTE | — |
-| 2 | [T8-02](tasks/T8-02.md) Segurança ECS legado | Crítica | PENDENTE | T8-01 |
+| 1 | [T8-01](tasks/T8-01.md) Baseline e reprodução | Alta | EM REVISÃO — [handoff](handoffs/T8-01.md) | — |
+| 2 | [T8-02](tasks/T8-02.md) Segurança ECS legado | Crítica | EM REVISÃO — [handoff](handoffs/T8-02.md) | T8-01 |
 | 3 | [T8-03](tasks/T8-03.md) Coexistência ECS | Alta | PENDENTE | T8-01, T8-02 |
 | 4 | [T8-04](tasks/T8-04.md) Hierarquias/transformações | Alta | PENDENTE | T8-02, T8-03 |
 | 5 | [T8-05](tasks/T8-05.md) Salvamento transacional | Crítica | PENDENTE | T8-01 |
@@ -38,6 +38,11 @@ Esta ordem reduz regressão e retrabalho porque primeiro fixa a evidência e os 
 - [Planejamento consolidado](planning.md) · [Orquestração](orchestration.md) · [Auditoria](audit.md) · [Achados](findings.md)
 - [Dependências](dependencies.md) · [Aceite global](acceptance-criteria.md) · [Validação](validation-strategy.md)
 - [Riscos](risk-register.md) · [Rastreabilidade](traceability.md) · [Modelo de handoff](handoffs/README.md)
+
+## Progresso de execução
+
+- **2026-12-18 — T8-01 concluída (EM REVISÃO).** Baseline registrado; `engine_tests` nativo e build MinGW Release verdes; inventário dos dois ECS confirmado; reprodução segura por harness descartável de F-01, F-03, F-04/F-05 e F-11; reconciliação F-01..F-16 por inspeção; nenhum código de produção alterado (só documentação T8). Detalhes e limitações em [handoffs/T8-01.md](handoffs/T8-01.md).
+- **2026-12-18 — T8-02 concluída (EM REVISÃO).** Guard `IsAlive` adicionado em `ComponentSystem::{Has,Get,Remove}`; baseline negativo confirmado por overlay limpo (`git archive HEAD` + testes novos); pós-correção 10/10 testes nativos EXIT=0 e build MinGW Release 15/15 alvos; consumidores legados auditados por inspeção. Detalhes em [handoffs/T8-02.md](handoffs/T8-02.md).
 
 ## Conclusão global futura
 

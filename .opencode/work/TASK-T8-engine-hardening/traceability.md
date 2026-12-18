@@ -1,8 +1,10 @@
 # Matriz de rastreabilidade
 
+> Nota T8-01 (2026-12-18): a coluna "Estado" abaixo refere-se ao **contrato de correção** de cada achado (T8-02..T8-16), que segue `PENDENTE` — T8-01 não inicia nenhuma correção. O estado de execução da **auditoria** de cada achado (classificação T8-01, reprodução por harness) está na seção "Resultados T8-01" no fim deste arquivo.
+
 | Achado | Contrato | Requisito principal | Teste principal | Aceite | Estado |
 |---|---|---|---|---|---|
-| F-01 | T8-02 | T8-02-REQ-001..004 | T8-02-TEST-001..008 | T8-02-AC-001..004 | PENDENTE |
+| F-01 | T8-02 | T8-02-REQ-001..004 | T8-02-TEST-001..008 | T8-02-AC-001..004 | CONCLUÍDA — guard `IsAlive` em Has/Get/Remove; 10/10 testes nativos; baseline negativo confirmado; ver handoff T8-02 |
 | F-02 | T8-03 | T8-03-REQ-001..003 | T8-03-TEST-001..004 | T8-03-AC-001..003 | PENDENTE |
 | F-03 | T8-04 | T8-04-REQ-001..004 | T8-04-TEST-001..010 | T8-04-AC-001..003 | PENDENTE |
 | F-04 | T8-05 | T8-05-REQ-001..004 | T8-05-TEST-001..008 | T8-05-AC-001..003 | PENDENTE |
@@ -17,3 +19,26 @@
 | F-13/F-14/F-15/F-16 | T8-15/T8-16 | T8-15/16-REQ | T8-15/16-TEST | T8-15/16-AC | PENDENTE |
 
 Handoffs futuros devem acrescentar links para evidências, comando, commit e estado sem alterar a classificação histórica deste planejamento.
+
+## Resultados T8-01 (auditoria — 2026-12-18)
+
+Auditoria T8-01 executada; resultados por F-ID com evidência datada e comandos em [handoffs/T8-01.md](handoffs/T8-01.md). Legenda: **REPROD** = reproduzido por execução de harness descartável; **INSP** = confirmado por inspeção DIRECT (código lido); **HIP** = hipótese mantida; **CORR** = já corrigido; **MARCO** = marco futuro.
+
+| Achado | Resultado T8-01 | Harness/evidência | Observação |
+|---|---|---|---|
+| F-01 | REPROD | `/tmp/opencode/verify/t8-01/f01_legacy_ecs.cpp` (F01_EXIT=0) | Stale handle aceito por Has/Get/Remove; Remove via handle obsoleto destrói componente de a2. |
+| F-02 | INSP | `engine/ecs/World.{h,cpp}` | Sem execução (escopo T8-03); World exercitado só por testes. |
+| F-03 | REPROD (parcial) + UNVERIFIED | `f03_transform_cycle.cpp` (F03_EXIT=0) | Ciclo e parent inválido reproduzidos; recursão sem limite classificada por inspeção (não executada). |
+| F-04 | REPROD | `f04_f05_scene_repo.cpp` (F04F05_EXIT=0) | `SaveScene('/dev/full')` retorna true; fixture validada (probe + shell). |
+| F-05 | REPROD | `f04_f05_scene_repo.cpp` (F04F05_EXIT=0) | JSON sem `objects` ⇒ true com size=0; mesh sem asset path descartada. |
+| F-06 | INSP | `EditorApplication.cpp:241` etc. | Sem UI/display aqui; código atual confirmado por inspeção. |
+| F-07 | INSP | `GltfLoader.cpp:68-199` | Sem glTF malicioso nesta tarefa (escopo T8-09). |
+| F-08 | HIP | `AssetManager.cpp` (inspeção) | Sem reprodução; hipótese mantida para T8-10. |
+| F-09 | INSP | `Dx11Context.cpp:219`, `Dx11Renderer.cpp:737`, `Dx11ShaderProgram.cpp:129/167/196` | Sem execução DX11 (Windows); código confirmado por inspeção. |
+| F-10 | HIP | matriz de ownership pendente | Exige ferramentas reais (T8-12). |
+| F-11 | REPROD | `f11_logger_deadlock.cpp` (F11_EXIT=124, timeout 3s) | Deadlock provado: observer reentrante bloqueia; `MAIN-RETURNED` nunca impresso. |
+| F-12 | DÉBITO | — | Inalterado; T8-14. |
+| F-13 | CORR | `EditorApplication.cpp:857-890` | Guard `>=64x64` presente no HEAD (inspeção DIRECT). |
+| F-14 | CORR | ED-01 | Regressão na T8-15. |
+| F-15 | LIMITAÇÃO | `engine_tests` baseline verde | Cobertura concentrada em novo ECS + SceneAsset. |
+| F-16 | MARCO | inventário T9 | Sem ação em T8-01. |
