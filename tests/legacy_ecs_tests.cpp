@@ -1007,7 +1007,8 @@ namespace
 
 bool RunLegacyEcsTests()
 {
-    TestCreateAddGet();          // TEST-001 + TEST-006
+    TestCreateAddGet();          // TEST-001
+    TestNeverAllocatedEntity();  // TEST-006 (never-allocated entity rejection)
     TestDestroyClearsComponents(); // TEST-002 + TEST-007 (repeated destroy)
     TestStaleGetAfterIndexReuse(); // TEST-003
     TestStaleRemoveAfterIndexReuse(); // TEST-004

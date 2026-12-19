@@ -3,6 +3,10 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include "assets/SceneRepository.h"
 
 namespace
@@ -169,35 +173,108 @@ bool RunSceneRepositoryTests()
         CleanupTestDir(testDir);
     }
 
-    // T8-05-TEST-004: Write fail (simulate by using read-only directory if possible,
-    // or by checking error handling structure)
-    // Note: True write failure simulation is platform-dependent.
-    // We verify the error handling structure is in place.
+    // T8-05-TEST-004: Write fail — REAL fault injection via rename-onto-locked-destination (Windows).
+    // Probe-validated scenario: SaveScene writes a temp file successfully, then fails at the
+    // atomic-replace step (fs::rename → MoveFileEx) because the destination is locked by an
+    // exclusive handle. This tests the production rename path, NOT the temp-file write path.
+    // Temp-file-write failure (CASE_E: read-only attribute) is NOT implemented here because
+    // SaveScene always creates a fresh temp file with a unique name — a read-only pre-existing
+    // file never intersects the production write operation. Structural-only verification of the
+    // write/flush/close branches remains documented in the T8-15 handoff (LIMITATION).
     {
         auto testDir = CreateTestDir("test004");
-        auto scenePath = testDir / "write_fail.scene.json";
-        
+        auto scenePath = testDir / "locked_dest.scene.json";
+
+        // Create original file with known content (must be preserved on failure)
+        std::vector<assets::SceneObjectSpec> originalObjects;
+        originalObjects.push_back(CreateTestObject(1, "OriginalPreserved"));
+        std::string error;
+        if (!assets::SceneRepository::SaveScene(scenePath.string(), originalObjects, &error))
+        {
+            throw std::runtime_error("T8-05-TEST-004: Initial save failed: " + error);
+        }
+        std::string originalContent;
+        {
+            std::ifstream in(scenePath);
+            originalContent.assign((std::istreambuf_iterator<char>(in)),
+                                   std::istreambuf_iterator<char>());
+        } // in closed here — Windows sharing-violation guard
+
+#ifdef _WIN32
+        // Lock the destination file with an exclusive handle (no sharing)
+        HANDLE hLock = CreateFileW(scenePath.c_str(), GENERIC_READ, 0 /* no sharing */,
+                                   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hLock == INVALID_HANDLE_VALUE)
+        {
+            throw std::runtime_error("T8-05-TEST-004: Failed to create lock handle, err=" + std::to_string(GetLastError()));
+        }
+
+        // Attempt save — should fail at rename step (destination locked)
+        std::vector<assets::SceneObjectSpec> newObjects;
+        newObjects.push_back(CreateTestObject(2, "NewContent"));
+
+        bool result = assets::SceneRepository::SaveScene(scenePath.string(), newObjects, &error);
+
+        // Verify failure
+        if (result)
+        {
+            throw std::runtime_error("T8-05-TEST-004: Save should have failed when destination is locked");
+        }
+        if (error.empty() || error.find("Failed to replace scene file") == std::string::npos)
+        {
+            throw std::runtime_error("T8-05-TEST-004: Expected 'Failed to replace scene file' error, got: " + error);
+        }
+
+        // Release lock before cleanup
+        CloseHandle(hLock);
+
+        // Verify original file content is preserved (probe-validated: rename failure does not touch dest)
+        std::string contentAfter;
+        {
+            std::ifstream in(scenePath);
+            contentAfter.assign((std::istreambuf_iterator<char>(in)),
+                                std::istreambuf_iterator<char>());
+        }
+        if (contentAfter != originalContent)
+        {
+            throw std::runtime_error("T8-05-TEST-004: Original file content was not preserved after failed save");
+        }
+
+        // Verify no temp files remain
+        int tempFileCount = 0;
+        for (const auto& entry : std::filesystem::directory_iterator(testDir))
+        {
+            if (entry.path().string().find(".tmp-") != std::string::npos)
+            {
+                tempFileCount++;
+            }
+        }
+        if (tempFileCount > 0)
+        {
+            throw std::runtime_error("T8-05-TEST-004: Temporary files remain after failed save");
+        }
+#else
+        // Non-Windows: structural verification only (happy-path save succeeds)
         std::vector<assets::SceneObjectSpec> objects;
         objects.push_back(CreateTestObject(1, "Test"));
-        
-        std::string error;
-        // This should succeed in normal conditions
         bool result = assets::SceneRepository::SaveScene(scenePath.string(), objects, &error);
-        
         if (!result)
         {
             throw std::runtime_error("T8-05-TEST-004: Unexpected save failure: " + error);
         }
-        
-        // Verify error message format for potential failures
-        // (In a real failure scenario, error would contain path and operation)
-        
+#endif
+
         CleanupTestDir(testDir);
     }
 
-    // T8-05-TEST-005: Flush/close fail (structure verification)
-    // Similar to TEST-004, true flush/close failure is hard to simulate portably.
-    // We verify the code structure handles these cases.
+    // T8-05-TEST-005: Flush/close fail — STRUCTURAL VERIFICATION ONLY.
+    // No simple, reliable mechanism exists to inject flush/close failure on Windows:
+    // - Disk-full requires removable media or quotas (not available in CI)
+    // - Kernel-level I/O injection (IoctlStorageControl, filesystem filters) is too complex
+    // -ofstream flush/close failures are not reproducible deterministically in user-mode tests
+    // The production code structure (SceneRepository.cpp L618-642) is verified by inspection:
+    // flush() and close() are called with fail()/bad() checks, error messages are contextual,
+    // and temp files are cleaned up on failure. This limitation is documented in the T8-15 handoff.
     {
         auto testDir = CreateTestDir("test005");
         auto scenePath = testDir / "flush_test.scene.json";
@@ -258,23 +335,96 @@ bool RunSceneRepositoryTests()
         CleanupTestDir(testDir);
     }
 
-    // T8-05-TEST-007: Locked/permission (structure verification)
-    // True permission testing is platform-specific. We verify error handling.
+    // T8-05-TEST-007: Locked/permission — REAL fault injection via read-only attribute on
+    // destination (Windows). Probe-validated scenario: SaveScene writes a temp file successfully,
+    // then fails at the atomic-replace step because the destination has FILE_ATTRIBUTE_READONLY
+    // (MoveFileEx returns ERROR_ACCESS_DENIED when replacing a read-only file). This exercises
+    // the production rename path with a permission-style failure, and validates that the original
+    // file is fully preserved.
     {
         auto testDir = CreateTestDir("test007");
-        auto scenePath = testDir / "permission.scene.json";
-        
-        std::vector<assets::SceneObjectSpec> objects;
-        objects.push_back(CreateTestObject(1, "PermissionTest"));
-        
+        auto scenePath = testDir / "readonly_dest.scene.json";
+
+        // Create original file with known content (must be preserved on failure)
+        std::vector<assets::SceneObjectSpec> originalObjects;
+        originalObjects.push_back(CreateTestObject(1, "OriginalReadonlyPreserved"));
         std::string error;
+        if (!assets::SceneRepository::SaveScene(scenePath.string(), originalObjects, &error))
+        {
+            throw std::runtime_error("T8-05-TEST-007: Initial save failed: " + error);
+        }
+        std::string originalContent;
+        {
+            std::ifstream in(scenePath);
+            originalContent.assign((std::istreambuf_iterator<char>(in)),
+                                   std::istreambuf_iterator<char>());
+        } // in closed here
+
+#ifdef _WIN32
+        // Mark destination as read-only (permission-style failure for rename)
+        if (!SetFileAttributesW(scenePath.c_str(), FILE_ATTRIBUTE_READONLY))
+        {
+            throw std::runtime_error("T8-05-TEST-007: Failed to set read-only attribute, err=" + std::to_string(GetLastError()));
+        }
+
+        // Attempt save — should fail at rename step (destination read-only)
+        std::vector<assets::SceneObjectSpec> newObjects;
+        newObjects.push_back(CreateTestObject(2, "NewContentBlocked"));
+
+        bool result = assets::SceneRepository::SaveScene(scenePath.string(), newObjects, &error);
+
+        // Verify failure
+        if (result)
+        {
+            throw std::runtime_error("T8-05-TEST-007: Save should have failed when destination is read-only");
+        }
+        if (error.empty() || error.find("Failed to replace scene file") == std::string::npos)
+        {
+            throw std::runtime_error("T8-05-TEST-007: Expected 'Failed to replace scene file' error, got: " + error);
+        }
+
+        // Restore attributes BEFORE cleanup (required for remove_all to succeed)
+        if (!SetFileAttributesW(scenePath.c_str(), FILE_ATTRIBUTE_NORMAL))
+        {
+            throw std::runtime_error("T8-05-TEST-007: Failed to restore file attributes, err=" + std::to_string(GetLastError()));
+        }
+
+        // Verify original file content is preserved
+        std::string contentAfter;
+        {
+            std::ifstream in(scenePath);
+            contentAfter.assign((std::istreambuf_iterator<char>(in)),
+                                std::istreambuf_iterator<char>());
+        }
+        if (contentAfter != originalContent)
+        {
+            throw std::runtime_error("T8-05-TEST-007: Original file content was not preserved after failed save");
+        }
+
+        // Verify no temp files remain
+        int tempFileCount = 0;
+        for (const auto& entry : std::filesystem::directory_iterator(testDir))
+        {
+            if (entry.path().string().find(".tmp-") != std::string::npos)
+            {
+                tempFileCount++;
+            }
+        }
+        if (tempFileCount > 0)
+        {
+            throw std::runtime_error("T8-05-TEST-007: Temporary files remain after failed save");
+        }
+#else
+        // Non-Windows: structural verification only
+        std::vector<assets::SceneObjectSpec> objects;
+        objects.push_back(CreateTestObject(1, "Test"));
         bool result = assets::SceneRepository::SaveScene(scenePath.string(), objects, &error);
-        
         if (!result)
         {
-            throw std::runtime_error("T8-05-TEST-007: Save failed: " + error);
+            throw std::runtime_error("T8-05-TEST-007: Unexpected save failure: " + error);
         }
-        
+#endif
+
         CleanupTestDir(testDir);
     }
 

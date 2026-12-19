@@ -57,6 +57,9 @@ namespace editor
         }
 
         ImGui::End();
+#else
+        // Suppress C4100 (unreferenced formal parameter) when DX11_WITH_IMGUI is not defined.
+        (void)callbacks;
 #endif
     }
 }
