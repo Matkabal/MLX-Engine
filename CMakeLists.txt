@@ -204,6 +204,7 @@ add_executable(engine_tests
     tests/gltf_loader_tests.cpp
     tests/asset_manager_tests.cpp
     tests/t811_dx11_error_handling.cpp
+    tests/t813_logger_tests.cpp
 )
 mlx_target_defaults(engine_tests)
 target_link_libraries(engine_tests PRIVATE mlx_assets mlx_core mlx_ecs mlx_math mlx_reflection mlx_scene mlx_renderer_dx11)

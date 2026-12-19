@@ -11,6 +11,7 @@ bool RunProjectSwitchTests();
 bool RunGltfLoaderTests();
 bool RunAssetManagerTests();
 bool RunT811Dx11ErrorHandlingTests();
+bool RunT813LoggerTests();
 
 int main()
 {
@@ -53,6 +54,10 @@ int main()
             return 1;
         }
         if (!RunT811Dx11ErrorHandlingTests())
+        {
+            return 1;
+        }
+        if (!RunT813LoggerTests())
         {
             return 1;
         }

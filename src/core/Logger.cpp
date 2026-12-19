@@ -81,23 +81,34 @@ namespace core
 
         const std::string text = line.str();
 
-        std::lock_guard<std::mutex> lock(mutex_);
-        std::cout << text << std::endl;
-        if (file_.is_open())
+        std::function<void(const LogEntry&)> observerCopy;
+        LogEntry observerEntry;
+
         {
-            file_ << text << '\n';
-            file_.flush();
+            std::lock_guard<std::mutex> lock(mutex_);
+            std::cout << text << std::endl;
+            if (file_.is_open())
+            {
+                file_ << text << '\n';
+                file_.flush();
+            }
+
+            // T5: Append to ring buffer and notify observer.
+            ring_.push_back(LogEntry{level, text});
+            if (ring_.size() > kRingCapacity)
+            {
+                ring_.pop_front();
+            }
+            if (observer_)
+            {
+                observerCopy = observer_;
+                observerEntry = ring_.back();
+            }
         }
 
-        // T5: Append to ring buffer and notify observer.
-        ring_.push_back(LogEntry{level, text});
-        if (ring_.size() > kRingCapacity)
+        if (observerCopy)
         {
-            ring_.pop_front();
-        }
-        if (observer_)
-        {
-            observer_(ring_.back());
+            observerCopy(observerEntry);
         }
     }
 
