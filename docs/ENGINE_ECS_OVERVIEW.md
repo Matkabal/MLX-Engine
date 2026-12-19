@@ -4,6 +4,12 @@
 
 O projeto evoluiu de um renderer orientado a assets para um mini engine com ECS em DirectX 11.
 
+**Nota T8-14:** O projeto possui **dois sistemas ECS coexistentes** (ver `AGENTS.md` pitfall 1):
+- **ECS Legado** (`ecs::Entity`, `EntityManager`, `ComponentSystem`): Dirige a aplicação real (editor/runtime).
+- **Novo ECS** (`engine::ecs::World`): Usado apenas por testes.
+
+Este documento descreve o **ECS legado** que dirige a produção. O novo ECS (`engine/ecs/World.h/cpp`) é documentado separadamente em `engine/ecs/README.md` (quando existir) ou nos testes (`tests/ecs_world_tests.cpp`).
+
 Objetivos já implementados:
 
 - IDs de entidade seguros com geração/versão.
@@ -17,6 +23,8 @@ Objetivos já implementados:
 ---
 
 ## 2) Estrutura do Projeto (Partes ECS)
+
+### ECS Legado (produção)
 
 - `include/ecs/Entity.h`
 - `include/ecs/EntityManager.h`
@@ -39,6 +47,15 @@ Objetivos já implementados:
 - `src/core/CameraController.cpp`
 
 - `src/main.cpp`
+
+### Novo ECS (apenas testes)
+
+- `engine/ecs/World.h`
+- `engine/ecs/World.cpp`
+- `engine/ecs/Archetype.h`
+- `engine/ecs/Archetype.cpp`
+
+**Importante:** Os dois ECS não devem ser misturados. O ECS legado usa `ecs::Entity` (uint32 com 20 bits de índice + 12 bits de geração). O novo ECS usa `engine::ecs::Entity` (tipo distinto). Ver `AGENTS.md` para detalhes.
 
 ---
 

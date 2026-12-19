@@ -55,6 +55,18 @@ namespace
         }
         return out;
     }
+
+    // T8-14: Helper to safely downcast to Dx11Context when backend is DirectX11.
+    // Reduces duplication of the GetBackendType() + static_cast pattern that
+    // appeared in 4 locations. Returns nullptr if backend is not DX11.
+    renderer::Dx11Context* TryGetDx11Context(const renderer::IRenderContext& ctx)
+    {
+        if (ctx.GetBackendType() == renderer::RenderBackendType::DirectX11)
+        {
+            return static_cast<renderer::Dx11Context*>(const_cast<renderer::IRenderContext*>(&ctx));
+        }
+        return nullptr;
+    }
 }
 
 namespace editor
@@ -154,9 +166,9 @@ namespace editor
         }
 
         // Create offscreen scene render target for ImGui::Image display
-        if (engineContext_.RenderContext().GetBackendType() == renderer::RenderBackendType::DirectX11)
+        // T8-14: Use TryGetDx11Context helper to reduce duplication
+        if (renderer::Dx11Context* dx11Context = TryGetDx11Context(engineContext_.RenderContext()))
         {
-            auto* dx11Context = static_cast<renderer::Dx11Context*>(&engineContext_.RenderContext());
             if (!dx11Context->CreateSceneRenderTarget(1280, 720))  // Initial size, will be resized in first frame
             {
                 LOG_ERROR("EditorApplication", "OnInitialize", "Failed to create scene render target");
@@ -234,9 +246,9 @@ namespace editor
         if (editorUi_.GetCentralNodeRect(nullptr, nullptr, &nodeWidth, &nodeHeight)
             && nodeWidth > 1.0f && nodeHeight > 1.0f)
         {
-            if (engineContext_.RenderContext().GetBackendType() == renderer::RenderBackendType::DirectX11)
+            // T8-14: Use TryGetDx11Context helper to reduce duplication
+            if (renderer::Dx11Context* dx11Context = TryGetDx11Context(engineContext_.RenderContext()))
             {
-                auto* dx11Context = static_cast<renderer::Dx11Context*>(&engineContext_.RenderContext());
                 if (!dx11Context->ResizeSceneRenderTarget(static_cast<uint32_t>(nodeWidth), static_cast<uint32_t>(nodeHeight)))
                 {
                     LOG_WARN("EditorApplication", "OnFrame", "Scene render target resize failed; keeping last valid state");
@@ -288,17 +300,16 @@ namespace editor
             editorUi_.Camera().GetProjection(aspect));
         
         // Render scene to offscreen render target, then let ImGui display it
-        if (engineContext_.RenderContext().GetBackendType() == renderer::RenderBackendType::DirectX11)
+        // T8-14: Use TryGetDx11Context helper to reduce duplication
+        if (renderer::Dx11Context* dx11Context = TryGetDx11Context(engineContext_.RenderContext()))
         {
-            auto* dx11Context = static_cast<renderer::Dx11Context*>(&engineContext_.RenderContext());
             dx11Context->BeginSceneRender(clearColor);
         }
         
         sceneRenderer_.Render(sceneManager_.MutableScene(), engineContext_.RenderContext(), engineContext_.Renderer());
         
-        if (engineContext_.RenderContext().GetBackendType() == renderer::RenderBackendType::DirectX11)
+        if (renderer::Dx11Context* dx11Context = TryGetDx11Context(engineContext_.RenderContext()))
         {
-            auto* dx11Context = static_cast<renderer::Dx11Context*>(&engineContext_.RenderContext());
             dx11Context->EndSceneRender();
         }
         
@@ -359,8 +370,7 @@ namespace editor
 
                 selection_.SetSelectedEntity(scene, duplicated);
                 editorUi_.SetSelectedEntity(duplicated);
-                sceneDirty_ = true;
-                SaveSceneIfChanged();
+                MarkDirtyAndSave();
                 editorUi_.QueueNotification("Object duplicated.", NotificationSeverity::Info);
                 break;
             }
@@ -399,8 +409,7 @@ namespace editor
 
                 selection_.SetSelectedEntity(scene, created);
                 editorUi_.SetSelectedEntity(created);
-                sceneDirty_ = true;
-                SaveSceneIfChanged();
+                MarkDirtyAndSave();
                 editorUi_.QueueNotification(label + " created.", NotificationSeverity::Info);
                 break;
             }
@@ -423,8 +432,7 @@ namespace editor
 
                 selection_.SetSelectedEntity(scene, created);
                 editorUi_.SetSelectedEntity(created);
-                sceneDirty_ = true;
-                SaveSceneIfChanged();
+                MarkDirtyAndSave();
                 editorUi_.QueueNotification("Mesh object created.", NotificationSeverity::Info);
                 break;
             }
@@ -446,8 +454,7 @@ namespace editor
 
                 // Reset only position/rotation/scale; the parent link is kept.
                 transform->local = math::Transform{};
-                sceneDirty_ = true;
-                SaveSceneIfChanged();
+                MarkDirtyAndSave();
                 editorUi_.QueueNotification("Transform reset.", NotificationSeverity::Info);
                 break;
             }
@@ -939,6 +946,15 @@ namespace editor
 
         selection_.Clear();
         editorUi_.SetSelectedEntity(ecs::kInvalidEntity);
+        MarkDirtyAndSave();
+    }
+
+    // T8-14: Consolidates the repeated "sceneDirty_ = true; SaveSceneIfChanged();"
+    // pattern found in 6 command handlers (Duplicate, CreateEmpty, CreateCamera,
+    // CreateLight, CreateMeshObject, ResetTransform, Delete). Preserves the exact
+    // behavior: marks dirty, then attempts immediate save.
+    void EditorApplication::MarkDirtyAndSave()
+    {
         sceneDirty_ = true;
         SaveSceneIfChanged();
     }

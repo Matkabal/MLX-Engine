@@ -48,6 +48,10 @@ namespace editor
         void DeleteSelectedEntity();
         void HandleEditorCommand(EditorCommand command);
         bool SaveSceneIfChanged(bool force = false);
+        // T8-14: Marks the scene dirty and triggers an immediate save.
+        // Consolidates the repeated pattern "sceneDirty_ = true; SaveSceneIfChanged();"
+        // found in 6 command handlers.
+        void MarkDirtyAndSave();
         void RefreshProjectList();
         void ProcessSwitchProjectModalAction();
 
