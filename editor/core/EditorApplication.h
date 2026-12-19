@@ -12,6 +12,7 @@
 #include "engine/core/Application.h"
 #include "engine/core/EngineContext.h"
 #include "engine/core/ProjectManager.h"
+#include "engine/core/ProjectSwitchCoordinator.h"
 #include "engine/scene/SceneManager.h"
 #include "scene/SceneRenderer.h"
 
@@ -33,10 +34,15 @@ namespace editor
         void OnMouseMoved(int32_t x, int32_t y) override;
         void OnMouseButtonChanged(bool leftDown) override;
         void OnMouseWheelDelta(float delta) override;
-        void OnReturnToProjectBrowser() override;
 
     private:
         bool SelectProjectAndLoadScene();
+        // T8-08: resets dirty/selection bookkeeping after a scene swap. Shared by
+        // the startup load and the switch commit so both stay consistent.
+        void MarkSceneCleanAfterLoad();
+        // T8-08: binds core::ProjectSwitchCoordinator to this editor's concrete
+        // operations. Production and engine_tests run the same decision logic.
+        core::ProjectSwitchPorts BuildProjectSwitchPorts();
         void InstallImGuiInputHook();
         void ApplyViewportLayout();
         void DeleteSelectedEntity();

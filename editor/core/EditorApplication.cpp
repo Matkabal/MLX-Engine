@@ -18,6 +18,8 @@
 #include "core/Window.h"
 #include "editor/ImGuiSupport.h"
 #include "editor/ProjectBrowserWindow.h"
+#include "engine/core/ProjectSwitchCommit.h"
+#include "engine/core/ProjectSwitchCoordinator.h"
 #include "renderer/Dx11Context.h"
 #include "scene/components/CameraComponent.h"
 #include "scene/components/LightComponent.h"
@@ -530,76 +532,20 @@ namespace editor
         (void)delta;
     }
 
-    void EditorApplication::OnReturnToProjectBrowser()
-    {
-        // T8-08: REQ-002 — Abort if save fails; preserve current project.
-        if (sceneDirty_ && !SaveSceneIfChanged(true))
-        {
-            // Save failed; user can retry via menu or cancel.
-            return;
-        }
-
-        if (!SelectProjectAndLoadScene())
-        {
-            return;
-        }
-
-        std::string rendererError;
-        if (!engineContext_.InitializeRenderer(MainWindow().GetHandle(), Width(), Height(), &rendererError))
-        {
-            MessageBoxA(nullptr, rendererError.c_str(), "Renderer Error", MB_ICONERROR | MB_OK);
-            return;
-        }
-
-        editorUi_.Shutdown();
-        if (!editorUi_.Initialize(MainWindow(), engineContext_.RenderContext()))
-        {
-            MessageBoxA(nullptr, "Failed to reinitialize editor UI.", "Editor Error", MB_ICONERROR | MB_OK);
-            return;
-        }
-
-        // The UI was re-initialized, so the command handler must be reinstalled.
-        editorUi_.SetCommandHandler([this](EditorCommand command) { HandleEditorCommand(command); });
-
-        {
-            ProjectPanelCallbacks callbacks;
-            callbacks.scanAssets = [this]() -> std::vector<std::string> {
-                assetFileNames_.clear();
-                assets::AssetRegistry registry;
-                std::string err;
-                registry.ScanGltf(core::Paths::ResolveDataPath("assets/models"), &err);
-                for (const std::string& p : registry.GetAssetPaths())
-                {
-                    assetFileNames_.push_back(std::filesystem::path(p).filename().string());
-                }
-                if (!assetFileNames_.empty() && placementAsset_.empty())
-                {
-                    placementAsset_ = assetFileNames_[0];
-                }
-                return assetFileNames_;
-            };
-
-            callbacks.onAssetSelected = [this](const std::string& assetPath) {
-                placementAsset_ = assetPath;
-            };
-
-            callbacks.onOpenProject = [this]() {
-                editorUi_.SetSwitchProjectModalOpen(true);
-                RefreshProjectList();
-            };
-
-            editorUi_.SetProjectPanelCallbacks(callbacks);
-        }
-
-        InstallImGuiInputHook();
-
-        ApplyViewportLayout();
-    }
+    // T8-08 (DEFECT-T8-08-04): EditorApplication::OnReturnToProjectBrowser was
+    // removed. The hook had no real call site anywhere in the repository — the
+    // only other occurrences were the empty base implementation in
+    // core::Application and two comments in EditorUI.cpp. It duplicated the
+    // renderer/UI/callback setup that OnInitialize already performs, so keeping
+    // a corrected version of it would have been inert evidence, not a fix.
+    // Project switching is served by the live Action::OpenProject modal path via
+    // core::ProjectSwitchCoordinator. The base virtual is retained because it is
+    // part of the core::Application interface.
 
     bool EditorApplication::SelectProjectAndLoadScene()
     {
         std::string selectedProjectPath;
-        
+
         // Use initial project path if provided (skip project browser)
         if (!initialProjectPath_.empty())
         {
@@ -615,6 +561,8 @@ namespace editor
             }
         }
 
+        // Startup path: nothing is active yet, so there is no state to preserve
+        // and no transaction to honour. Run the operations directly.
         std::string projectError;
         if (!projectManager_.OpenProject(selectedProjectPath, &projectError))
         {
@@ -636,14 +584,145 @@ namespace editor
             return false;
         }
 
+        MarkSceneCleanAfterLoad();
+        return true;
+    }
+
+    // T8-08: clears the dirty/selection bookkeeping that follows a scene swap.
+    // Kept separate from SelectProjectAndLoadScene so the switch-commit path can
+    // reuse it without re-running any fallible operation.
+    void EditorApplication::MarkSceneCleanAfterLoad()
+    {
         lastSavedSceneJson_.clear();
         // T8-07: Scene is clean after successful load (contract field 23:
         // "Cena recém-carregada limpa"). Dirty flag will be set by mutations.
         sceneDirty_ = false;
+        sceneSaveFailed_ = false;
         sceneSaveElapsed_ = 0.0f;
+        // Selection referenced entities of the previous scene; it must be reset
+        // as part of the commit, not before it, so a failed switch leaves a
+        // valid selection pointing at still-alive entities (T8-08-REQ-004).
         selection_.Clear();
         editorUi_.SetSelectedEntity(ecs::kInvalidEntity);
-        return true;
+    }
+
+    core::ProjectSwitchPorts EditorApplication::BuildProjectSwitchPorts()
+    {
+        core::ProjectSwitchPorts ports{};
+
+        ports.saveCurrentScene = [this](bool force, std::string* outError) -> bool
+        {
+            // SaveSceneIfChanged already queues a user-visible ERROR toast on
+            // failure; surface the reason here so the modal can explain it too.
+            if (SaveSceneIfChanged(force))
+            {
+                return true;
+            }
+            if (outError)
+            {
+                *outError = "Unsaved changes could not be saved. The switch was aborted.";
+            }
+            return false;
+        };
+
+        ports.validateProjectDirectory = [](const std::string& projectPath, std::string* outError) -> bool
+        {
+            std::error_code ec;
+            if (!std::filesystem::exists(projectPath, ec) || !std::filesystem::is_directory(projectPath, ec))
+            {
+                if (outError)
+                {
+                    *outError = "Project directory does not exist: " + projectPath;
+                }
+                return false;
+            }
+            return true;
+        };
+
+        // Staged in a temporary ProjectManager: the active project is untouched.
+        // EnsureDefaultScene may create the scenes/ directory, which is why this
+        // runs before any commit — but it never replaces the active project.
+        ports.openProjectStaged = [](const std::string& projectPath, std::string& outScenePath,
+                                     std::string* outError) -> bool
+        {
+            core::ProjectManager stagedProject;
+            if (!stagedProject.OpenProject(projectPath, outError))
+            {
+                return false;
+            }
+            outScenePath = stagedProject.ActiveScenePath();
+            return !outScenePath.empty();
+        };
+
+        ports.validateScene = [](const std::string& scenePath, std::string* outError) -> bool
+        {
+            std::vector<assets::SceneObjectSpec> stagedObjects;
+            return assets::SceneRepository::LoadScene(scenePath, stagedObjects, outError);
+        };
+
+        ports.prepareMaterials = [](const std::string& projectPath, std::string* outError) -> bool
+        {
+            // Materials are resolved from the shared library, not per project;
+            // validating that the file parses keeps a broken library from being
+            // adopted while the previous scene is still live.
+            (void)projectPath;
+            std::string materialError;
+            const std::string materialsPath = core::Paths::ResolveDataPath("assets/materials/materials.json");
+            assets::MaterialLibrary stagedMaterials;
+            if (!stagedMaterials.LoadFromFile(materialsPath, &materialError))
+            {
+                if (outError)
+                {
+                    *outError = materialError;
+                }
+                return false;
+            }
+            return true;
+        };
+
+        // Commit: runs only after every fallible prepare step succeeded. The
+        // actual state transition is delegated to core::CommitProjectSwitchState
+        // (engine/core/ProjectSwitchCommit.h) — the ONE real implementation that
+        // the engine_tests regression suite also calls, so the tests exercise the
+        // exact production commit path instead of a stand-in.
+        //
+        // Why the commit cannot leave the editor half-switched (structural fix,
+        // DEFECT-T8-08-03 — not a reordering trick):
+        //  1. scene::SceneManager::LoadScene parses the destination scene BEFORE
+        //     it clears the live scene, so it is non-destructive on failure. If
+        //     the destination scene cannot be loaded, the previous scene survives
+        //     and the project is NOT adopted.
+        //  2. core::ProjectManager::AdoptPreparedProject is pure assignment —
+        //     infallible. All fallible I/O (ensure directory, ensure default
+        //     scene file) already ran during prepare, so the commit performs no
+        //     fallible operation after the destructive scene swap.
+        //
+        // There is therefore no ordering in which a fallible operation runs after
+        // the previous scene was destroyed. The previous project stays usable on
+        // any commit-phase failure.
+        //
+        // Remaining transactional limit (documented, not hidden): this is a
+        // prepare/commit model, not a true rollback. A user-requested save in
+        // phase 0 is a persistent effect a later failure cannot undo.
+        ports.commitSwitch = [this](const std::string& projectPath, const std::string& scenePath,
+                                    std::string* outError) -> bool
+        {
+            initialProjectPath_ = projectPath;
+            const bool committed = core::CommitProjectSwitchState(
+                projectManager_, sceneManager_, projectPath, scenePath, outError);
+            if (!committed)
+            {
+                // LoadScene failed before clearing: the previous scene and the
+                // previous project identity are both still active. Nothing to
+                // recover — the switch simply did not happen.
+                return false;
+            }
+
+            MarkSceneCleanAfterLoad();
+            return true;
+        };
+
+        return ports;
     }
 
     void EditorApplication::InstallImGuiInputHook()
@@ -807,58 +886,28 @@ namespace editor
                 }
 
                 const std::string projectPath = modal.projectNames[static_cast<size_t>(modal.selectedProjectIndex)];
-                
-                // T8-08: REQ-002 — Abort switch if save fails.
-                // SaveSceneIfChanged returns false on failure; preserve old project.
-                if (sceneDirty_ && !SaveSceneIfChanged(true))
+
+                // T8-08: the prepare/commit decision is delegated to
+                // core::ProjectSwitchCoordinator so the same logic that the editor
+                // runs is the logic engine_tests exercises. See the coordinator
+                // header for the phase contract.
+                const core::ProjectSwitchResult switchResult = core::ProjectSwitchCoordinator::Execute(
+                    core::ProjectSwitchRequest{projectPath, true, sceneDirty_},
+                    BuildProjectSwitchPorts());
+
+                if (!switchResult.success)
                 {
-                    // Save failed; modal stays open, user can retry or cancel.
+                    // Nothing was committed: the previous project, scene, assets
+                    // and selection are still the active ones. Keep the modal open
+                    // so the user can retry or cancel (T8-08-AC-001/AC-003).
+                    editorUi_.SetSwitchProjectError(switchResult.error);
                     break;
                 }
-                
-                // T8-08: REQ-003 — Validate destination project/scene in staging.
-                // Do NOT clear or modify current state until validation passes.
-                
-                // Phase 1: Validate project directory exists
-                std::error_code ec;
-                if (!std::filesystem::exists(projectPath, ec) || !std::filesystem::is_directory(projectPath, ec))
-                {
-                    editorUi_.SetSwitchProjectError("Project directory does not exist: " + projectPath);
-                    break;
-                }
-                
-                // Phase 2: Validate scene file can be loaded (staging load)
-                // EnsureDefaultScene will create scenes/ dir if needed
-                core::ProjectManager stagingProject;
-                std::string sceneError;
-                if (!stagingProject.OpenProject(projectPath, &sceneError))
-                {
-                    editorUi_.SetSwitchProjectError("Failed to open project: " + sceneError);
-                    break;
-                }
-                
-                // Phase 3: Validate scene file exists and is loadable
-                const std::string scenePath = stagingProject.ActiveScenePath();
-                std::vector<assets::SceneObjectSpec> stagingObjects;
-                if (!assets::SceneRepository::LoadScene(scenePath, stagingObjects, &sceneError))
-                {
-                    editorUi_.SetSwitchProjectError("Failed to load scene: " + sceneError);
-                    break;
-                }
-                
-                // All validation passed — safe to commit.
-                // T8-08: REQ-005 — Apply selection/assets/status/modal after commit.
+
+                // Commit succeeded — close the modal and refresh the list.
                 editorUi_.SetSwitchProjectModalOpen(false);
-                initialProjectPath_ = projectPath;
-                sceneManager_.Clear();
-                
-                if (!SelectProjectAndLoadScene())
-                {
-                    // SelectProjectAndLoadScene surfaced the error; reopen the
-                    // modal so the user can pick another project.
-                    editorUi_.SetSwitchProjectModalOpen(true);
-                    RefreshProjectList();
-                }
+                editorUi_.SetSwitchProjectError("");
+                RefreshProjectList();
                 break;
             }
             case Action::Cancel:

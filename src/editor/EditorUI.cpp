@@ -504,7 +504,7 @@ namespace editor
 
     // T6: arm io.IniFilename with the absolute LOCALAPPDATA path. Called from
     // Initialize() before any NewFrame; safe to re-arm on re-initialization
-    // (OnReturnToProjectBrowser calls Shutdown + Initialize again).
+    // (Shutdown + Initialize may run again in the future).
     void EditorUI::ArmIniSettings()
     {
         layoutIniPath_ = ResolveLayoutIniPath();
@@ -534,8 +534,7 @@ namespace editor
     }
 
     // T6: persist the current layout. Safe no-op when the ini path is unset
-    // or the ImGui context is gone (Shutdown may run twice via
-    // OnReturnToProjectBrowser).
+    // or the ImGui context is gone (Shutdown may run more than once).
     void EditorUI::SaveIniSettingsToDisk() const
     {
 #if DX11_WITH_IMGUI
