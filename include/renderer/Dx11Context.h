@@ -15,7 +15,7 @@ namespace renderer
     {
     public:
         bool Initialize(HWND hwnd, uint32_t width, uint32_t height) override;
-        void Resize(uint32_t width, uint32_t height) override;
+        bool Resize(uint32_t width, uint32_t height) override;
         void SetViewport(uint32_t x, uint32_t y, uint32_t width, uint32_t height) override;
         bool BeginFrame(const float clearColor[4]) override;
         void EndFrame() override;
@@ -42,10 +42,10 @@ namespace renderer
         void EndSceneRender();
 
     private:
-        void CreateBackBufferView();
-        void CreateDepthStencilResources();
+        bool CreateBackBufferView();
+        bool CreateDepthStencilResources();
         void UpdateViewport();
-        void CreateSceneResources(uint32_t width, uint32_t height);
+        bool CreateSceneResources(uint32_t width, uint32_t height);
         void DestroySceneResources();
         static void ThrowIfFailed(HRESULT hr, const char* message);
 

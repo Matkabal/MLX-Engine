@@ -126,7 +126,7 @@ namespace renderer
             }
             LOG_ERROR("Dx11ShaderProgram", "LoadFromFiles", msg);
             MessageBoxA(nullptr, msg.c_str(), "Vertex Shader Compile Error", MB_ICONERROR | MB_OK);
-            ExitProcess(static_cast<UINT>(hr));
+            return false;
         }
 
         hr = D3DCompileFromFile(
@@ -164,15 +164,17 @@ namespace renderer
             }
             LOG_ERROR("Dx11ShaderProgram", "LoadFromFiles", msg);
             MessageBoxA(nullptr, msg.c_str(), "Pixel Shader Compile Error", MB_ICONERROR | MB_OK);
-            ExitProcess(static_cast<UINT>(hr));
+            return false;
         }
 
         hr = device->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, vs_.GetAddressOf());
         ThrowIfFailed(hr, "Failed to create vertex shader.");
+        if (!vs_) return false;
         SetDebugName(vs_.Get(), shaderName + ".vs");
 
         hr = device->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, ps_.GetAddressOf());
         ThrowIfFailed(hr, "Failed to create pixel shader.");
+        if (!ps_) return false;
         SetDebugName(ps_.Get(), shaderName + ".ps");
 
         hr = device->CreateInputLayout(
@@ -182,6 +184,7 @@ namespace renderer
             vsBlob->GetBufferSize(),
             inputLayout_.GetAddressOf());
         ThrowIfFailed(hr, "Failed to create input layout.");
+        if (!inputLayout_) return false;
         SetDebugName(inputLayout_.Get(), shaderName + ".il");
 
         return true;
@@ -192,8 +195,14 @@ namespace renderer
         LOG_METHOD("Dx11ShaderProgram", "ThrowIfFailed");
         if (FAILED(hr))
         {
-            MessageBoxA(nullptr, message, "DX11 Shader Program Error", MB_ICONERROR | MB_OK);
-            ExitProcess(static_cast<UINT>(hr));
+            const std::string msg = std::string(message) + " (HRESULT 0x" +
+                ([](HRESULT code) {
+                    char buf[16];
+                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
+                    return std::string(buf);
+                })(hr) + ")";
+            LOG_ERROR("Dx11ShaderProgram", "ThrowIfFailed", msg);
+            MessageBoxA(nullptr, msg.c_str(), "DX11 Shader Program Error", MB_ICONERROR | MB_OK);
         }
     }
 }

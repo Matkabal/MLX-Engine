@@ -2,6 +2,7 @@
 
 #include <memory>
 
+#include "core/Logger.h"
 #include "renderer/Dx11Context.h"
 #include "renderer/Dx11Renderer.h"
 #include "renderer/IRenderContext.h"
@@ -51,8 +52,17 @@ namespace core
             return;
         }
 
-        renderContext_->Resize(width, height);
-        renderer_->OnResize(width, height);
+        const bool resized = renderContext_->Resize(width, height);
+        if (resized)
+        {
+            renderer_->OnResize(width, height);
+        }
+        else
+        {
+            LOG_WARN("EngineContext", "ResizeRenderer",
+                std::string("Resize failed; renderer state preserved") +
+                " (requested " + std::to_string(width) + "x" + std::to_string(height) + ")");
+        }
     }
 
     void EngineContext::SetViewport(uint32_t x, uint32_t y, uint32_t width, uint32_t height)

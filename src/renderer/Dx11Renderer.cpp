@@ -733,8 +733,14 @@ namespace renderer
     {
         if (FAILED(hr))
         {
-            MessageBoxA(nullptr, message, "DX11 Renderer Error", MB_ICONERROR | MB_OK);
-            ExitProcess(static_cast<UINT>(hr));
+            const std::string msg = std::string(message) + " (HRESULT 0x" +
+                ([](HRESULT code) {
+                    char buf[16];
+                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
+                    return std::string(buf);
+                })(hr) + ")";
+            LOG_ERROR("Dx11Renderer", "ThrowIfFailed", msg);
+            MessageBoxA(nullptr, msg.c_str(), "DX11 Renderer Error", MB_ICONERROR | MB_OK);
         }
     }
 }
