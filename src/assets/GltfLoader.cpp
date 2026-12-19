@@ -3,6 +3,7 @@
 #include "core/Logger.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <utility>
@@ -16,27 +17,170 @@ namespace assets
 {
     namespace
     {
-        std::string ResolveImagePath(const std::filesystem::path& baseDir, const std::string& uri)
+        // T8-09 (F-07): central, overflow-safe interval check.
+        //
+        // The glTF accessor data occupies the byte interval
+        //   [offset, offset + (count - 1) * stride + elementSize)
+        // inside the buffer. Every read must prove this interval lies within
+        // [0, bufferSize) BEFORE forming any pointer into the buffer. All
+        // arithmetic here is done in size_t with explicit overflow guards so a
+        // malformed count/stride/offset can never wrap into a small value that
+        // slips past the bounds check.
+        //
+        // Returns true iff the interval is fully contained in the buffer.
+        // count == 0 is a legal empty accessor and trivially fits (no bytes are
+        // touched); callers still validate count/allocation separately.
+        bool AccessorRangeFits(size_t offset, size_t count, size_t stride, size_t elementSize, size_t bufferSize)
+        {
+            if (count == 0)
+            {
+                return true;
+            }
+
+            // lastByteIndex = offset + (count - 1) * stride + (elementSize - 1)
+            // We require lastByteIndex < bufferSize, i.e.
+            //   offset + (count - 1) * stride + elementSize <= bufferSize.
+            // Guard each multiplication/addition against size_t wrap.
+            const size_t steps = count - 1;                 // count >= 1 here
+            // (count - 1) * stride
+            if (stride != 0 && steps > (SIZE_MAX / stride))
+            {
+                return false;                               // would overflow
+            }
+            const size_t span = steps * stride;             // bytes between first and last element start
+            // span + elementSize  (the full byte length from first element start to last element end)
+            if (span > SIZE_MAX - elementSize)
+            {
+                return false;
+            }
+            const size_t length = span + elementSize;
+            // offset + length must not wrap and must be <= bufferSize
+            if (offset > SIZE_MAX - length)
+            {
+                return false;
+            }
+            return (offset + length) <= bufferSize;
+        }
+
+        // T8-09 review point 1: per-bufferView boundary check.
+        //
+        // An accessor's data must fit not only within the full buffer but also
+        // within the bufferView it references. The accessor's byte interval
+        // relative to the bufferView start is:
+        //   [accessor.byteOffset, accessor.byteOffset + (count-1)*stride + elementSize)
+        // and must lie within [0, view.byteLength).
+        //
+        // This catches the case where the accessor's count is large enough to
+        // exceed the bufferView's declared byteLength, even though the full
+        // buffer is large enough to contain the data. Reading such data would
+        // silently spill into adjacent bufferView regions.
+        bool AccessorRangeFitsInBufferView(
+            size_t accessorByteOffset,
+            size_t count,
+            size_t stride,
+            size_t elementSize,
+            size_t bufferViewByteLength)
+        {
+            return AccessorRangeFits(accessorByteOffset, count, stride, elementSize, bufferViewByteLength);
+        }
+
+        // Alignment- and aliasing-safe scalar read. The glTF binary payload is
+        // not guaranteed to be aligned to the scalar type, and reinterpret_cast
+        // would be undefined behaviour (strict aliasing + unaligned access).
+        // memcpy of the exact component size is always well defined.
+        template <typename T>
+        bool ReadScalar(const unsigned char* base, size_t elementOffset, T& out)
+        {
+            std::memcpy(&out, base + elementOffset, sizeof(T));
+            return true;
+        }
+
+        // Resolves a texture/image URI against the glTF base directory while
+        // honouring the "local allowed" policy (T8-09-REQ-005): absolute URIs
+        // and paths that escape the base directory via parent traversal are
+        // rejected. Relative URIs that already exist relative to the process
+        // CWD (some exporters emit "assets/models/...") are still accepted, as
+        // before, but never a path that climbs out of baseDir.
+        //
+        // Returns true on success and writes the resolved path to outPath.
+        bool TryResolveLocalImagePath(const std::filesystem::path& baseDir, const std::string& uri, std::string& outPath)
         {
             if (uri.empty())
             {
-                return {};
+                outPath.clear();
+                return true;
             }
 
             const std::filesystem::path u(uri);
             if (u.is_absolute())
             {
-                return u.string();
+                // Policy: reject absolute URIs (arbitrary local path read).
+                return false;
             }
 
-            // Some exporters write project-relative paths like "assets/models/...".
-            // Prefer them as-is if present, otherwise resolve relative to the glTF folder.
+            std::filesystem::path candidate;
             if (std::filesystem::exists(u))
             {
-                return u.string();
+                // Project-relative form emitted by some exporters; keep as-is.
+                candidate = u;
+            }
+            else
+            {
+                candidate = baseDir / u;
             }
 
-            return (baseDir / u).string();
+            // Lexically normalise and ensure the result stays inside baseDir.
+            std::error_code ec;
+            const std::filesystem::path normalized = std::filesystem::weakly_canonical(candidate, ec);
+            const std::filesystem::path normalizedBase = std::filesystem::weakly_canonical(baseDir, ec);
+            if (ec)
+            {
+                return false;
+            }
+
+            // Guard against parent traversal ("../"): the resolved path must be
+            // the base directory or live under it.
+            //
+            // T8-09 review point 3: use component-wise comparison instead of
+            // naive text prefix. The text prefix approach can be fooled by paths
+            // where baseDir is a prefix of a sibling directory name (e.g.
+            // baseDir="C:\models" vs cand="C:\models_evil\..."). While the
+            // separator check below catches that specific case, component-wise
+            // comparison is more robust against separator variations, case
+            // differences, and trailing separators on Windows.
+            const auto baseIt = normalizedBase.begin();
+            const auto candIt = normalized.begin();
+
+            // Walk both paths component by component. The candidate must have
+            // at least as many components as the base, and every component of
+            // the base must match the corresponding component of the candidate.
+            auto baseCopy = baseIt;
+            auto candCopy = candIt;
+            bool matches = true;
+            for (; baseCopy != normalizedBase.end() && candCopy != normalized.end(); ++baseCopy, ++candCopy)
+            {
+                if (baseCopy->string() != candCopy->string())
+                {
+                    matches = false;
+                    break;
+                }
+            }
+            // If the base has more components than the candidate, the candidate
+            // is shorter — it can't be under baseDir.
+            if (matches && (baseCopy != normalizedBase.end()))
+            {
+                matches = false;
+            }
+
+            if (!matches)
+            {
+                return false;
+            }
+
+            // The candidate is either equal to baseDir or has additional
+            // components under it (the loop above consumed all base components).
+            outPath = normalized.string();
+            return true;
         }
 
         void FillTexturePathFromTextureIndex(
@@ -62,110 +206,270 @@ namespace assets
                 return;
             }
 
-            outPath = ResolveImagePath(baseDir, image.uri);
+            std::string resolved;
+            if (TryResolveLocalImagePath(baseDir, image.uri, resolved))
+            {
+                outPath = std::move(resolved);
+            }
+            // On policy violation (absolute / escaping URI) leave outPath empty
+            // rather than reading an arbitrary local path.
         }
 
-        bool GetAccessorView(
+        // Resolves the accessor's backing buffer view and computes the byte
+        // offset of the first element, WITHOUT forming any pointer yet. Returns
+        // false (and fills outError) when the view/buffer/offset chain is
+        // invalid. The caller then validates the full [offset, offset+length)
+        // interval via AccessorRangeFits before reading.
+        bool ResolveAccessorBase(
             const tinygltf::Model& model,
             const tinygltf::Accessor& accessor,
+            const std::string& fieldLabel,
+            std::string& outError,
             const tinygltf::BufferView*& outView,
-            const unsigned char*& outData)
+            const tinygltf::Buffer*& outBuffer,
+            size_t& outByteOffset)
         {
             if (accessor.bufferView < 0 || accessor.bufferView >= static_cast<int>(model.bufferViews.size()))
             {
+                outError = fieldLabel + ": accessor references an invalid bufferView index (" +
+                           std::to_string(accessor.bufferView) + ")";
                 return false;
             }
 
             const tinygltf::BufferView& view = model.bufferViews[accessor.bufferView];
             if (view.buffer < 0 || view.buffer >= static_cast<int>(model.buffers.size()))
             {
+                outError = fieldLabel + ": bufferView references an invalid buffer index (" +
+                           std::to_string(view.buffer) + ")";
                 return false;
             }
 
             const tinygltf::Buffer& buffer = model.buffers[view.buffer];
-            const size_t byteOffset = static_cast<size_t>(view.byteOffset + accessor.byteOffset);
-            if (byteOffset >= buffer.data.size())
+            // view.byteOffset and accessor.byteOffset are size_t; the sum could
+            // wrap. Guard against overflow before use.
+            if (view.byteOffset > SIZE_MAX - accessor.byteOffset)
             {
+                outError = fieldLabel + ": bufferView.byteOffset + accessor.byteOffset overflow";
+                return false;
+            }
+            const size_t byteOffset = view.byteOffset + accessor.byteOffset;
+            if (byteOffset > buffer.data.size())
+            {
+                outError = fieldLabel + ": accessor byteOffset (" + std::to_string(byteOffset) +
+                           ") exceeds buffer size (" + std::to_string(buffer.data.size()) + ")";
                 return false;
             }
 
             outView = &view;
-            outData = buffer.data.data() + byteOffset;
+            outBuffer = &buffer;
+            outByteOffset = byteOffset;
             return true;
         }
 
-        bool ReadVec3Accessor(const tinygltf::Model& model, int accessorIndex, std::vector<math::Vec3>& outValues)
+        // Computes the effective stride for an accessor, rejecting the invalid
+        // configuration where tinygltf's ByteStride() returns -1 (bad
+        // componentType, or a stride that is not a multiple of the component
+        // size). A -1 must never be converted to size_t (it would become a huge
+        // value and bypass every bounds check).
+        bool ResolveStride(
+            const tinygltf::Accessor& accessor,
+            const tinygltf::BufferView& view,
+            size_t fallbackStride,
+            const std::string& fieldLabel,
+            std::string& outError,
+            size_t& outStride)
         {
+            const int declared = accessor.ByteStride(view);
+            if (declared < 0)
+            {
+                outError = fieldLabel + ": invalid byteStride configuration (ByteStride()=" +
+                           std::to_string(declared) + ")";
+                return false;
+            }
+            // ByteStride()==0 only happens for tightly packed data with a valid
+            // component type; fall back to the element size in that case.
+            outStride = (declared == 0) ? fallbackStride : static_cast<size_t>(declared);
+            if (outStride < fallbackStride && fallbackStride != 0)
+            {
+                // A stride smaller than a single element would make consecutive
+                // elements overlap; the spec requires stride >= elementSize for
+                // non-interleaved data. Reject rather than read out of bounds.
+                outError = fieldLabel + ": byteStride (" + std::to_string(outStride) +
+                           ") is smaller than the element size (" + std::to_string(fallbackStride) + ")";
+                return false;
+            }
+            return true;
+        }
+
+        bool ReadVec3Accessor(
+            const tinygltf::Model& model,
+            int accessorIndex,
+            const std::string& fieldLabel,
+            std::vector<math::Vec3>& outValues,
+            std::string& outError)
+        {
+            outValues.clear();
             if (accessorIndex < 0 || accessorIndex >= static_cast<int>(model.accessors.size()))
             {
+                outError = fieldLabel + ": accessor index out of range (" + std::to_string(accessorIndex) + ")";
                 return false;
             }
 
             const tinygltf::Accessor& accessor = model.accessors[accessorIndex];
             if (accessor.type != TINYGLTF_TYPE_VEC3 || accessor.componentType != TINYGLTF_COMPONENT_TYPE_FLOAT)
             {
+                outError = fieldLabel + ": accessor must be VEC3 of FLOAT (got type=" +
+                           std::to_string(accessor.type) + ", componentType=" +
+                           std::to_string(accessor.componentType) + ")";
                 return false;
             }
 
             const tinygltf::BufferView* view = nullptr;
-            const unsigned char* data = nullptr;
-            if (!GetAccessorView(model, accessor, view, data))
+            const tinygltf::Buffer* buffer = nullptr;
+            size_t byteOffset = 0;
+            if (!ResolveAccessorBase(model, accessor, fieldLabel, outError, view, buffer, byteOffset))
             {
                 return false;
             }
 
-            const size_t stride = accessor.ByteStride(*view) == 0 ? sizeof(float) * 3 : accessor.ByteStride(*view);
-            outValues.resize(accessor.count);
+            const size_t elementSize = sizeof(float) * 3;
+            size_t stride = 0;
+            if (!ResolveStride(accessor, *view, elementSize, fieldLabel, outError, stride))
+            {
+                return false;
+            }
+
+            // Prove the whole interval fits before forming any pointer.
+            if (!AccessorRangeFits(byteOffset, accessor.count, stride, elementSize, buffer->data.size()))
+            {
+                outError = fieldLabel + ": accessor data range [" + std::to_string(byteOffset) + ", +" +
+                           std::to_string(accessor.count) + " x stride " + std::to_string(stride) +
+                           "] exceeds buffer size (" + std::to_string(buffer->data.size()) + ")";
+                return false;
+            }
+
+            // T8-09 review point 1: also check that the accessor fits within
+            // its own bufferView, not just the full buffer.
+            if (!AccessorRangeFitsInBufferView(accessor.byteOffset, accessor.count, stride, elementSize, view->byteLength))
+            {
+                outError = fieldLabel + ": accessor data range exceeds bufferView byteLength (" +
+                           std::to_string(view->byteLength) + ")";
+                return false;
+            }
+
+            if (accessor.count > 0)
+            {
+                outValues.reserve(accessor.count);
+            }
+            const unsigned char* base = buffer->data.data();
             for (size_t i = 0; i < accessor.count; ++i)
             {
-                const float* src = reinterpret_cast<const float*>(data + (i * stride));
-                outValues[i] = math::Vec3{src[0], src[1], src[2]};
+                const unsigned char* elem = base + byteOffset + (i * stride);
+                math::Vec3 v{};
+                float cx = 0.0f, cy = 0.0f, cz = 0.0f;
+                ReadScalar(elem, 0 * sizeof(float), cx);
+                ReadScalar(elem, 1 * sizeof(float), cy);
+                ReadScalar(elem, 2 * sizeof(float), cz);
+                v.x = cx; v.y = cy; v.z = cz;
+                outValues.push_back(v);
             }
             return true;
         }
 
-        bool ReadVec2Accessor(const tinygltf::Model& model, int accessorIndex, std::vector<math::Vec2>& outValues)
+        bool ReadVec2Accessor(
+            const tinygltf::Model& model,
+            int accessorIndex,
+            const std::string& fieldLabel,
+            std::vector<math::Vec2>& outValues,
+            std::string& outError)
         {
+            outValues.clear();
             if (accessorIndex < 0 || accessorIndex >= static_cast<int>(model.accessors.size()))
             {
+                outError = fieldLabel + ": accessor index out of range (" + std::to_string(accessorIndex) + ")";
                 return false;
             }
 
             const tinygltf::Accessor& accessor = model.accessors[accessorIndex];
             if (accessor.type != TINYGLTF_TYPE_VEC2 || accessor.componentType != TINYGLTF_COMPONENT_TYPE_FLOAT)
             {
+                outError = fieldLabel + ": accessor must be VEC2 of FLOAT (got type=" +
+                           std::to_string(accessor.type) + ", componentType=" +
+                           std::to_string(accessor.componentType) + ")";
                 return false;
             }
 
             const tinygltf::BufferView* view = nullptr;
-            const unsigned char* data = nullptr;
-            if (!GetAccessorView(model, accessor, view, data))
+            const tinygltf::Buffer* buffer = nullptr;
+            size_t byteOffset = 0;
+            if (!ResolveAccessorBase(model, accessor, fieldLabel, outError, view, buffer, byteOffset))
             {
                 return false;
             }
 
-            const size_t stride = accessor.ByteStride(*view) == 0 ? sizeof(float) * 2 : accessor.ByteStride(*view);
-            outValues.resize(accessor.count);
+            const size_t elementSize = sizeof(float) * 2;
+            size_t stride = 0;
+            if (!ResolveStride(accessor, *view, elementSize, fieldLabel, outError, stride))
+            {
+                return false;
+            }
+
+            if (!AccessorRangeFits(byteOffset, accessor.count, stride, elementSize, buffer->data.size()))
+            {
+                outError = fieldLabel + ": accessor data range [" + std::to_string(byteOffset) + ", +" +
+                           std::to_string(accessor.count) + " x stride " + std::to_string(stride) +
+                           "] exceeds buffer size (" + std::to_string(buffer->data.size()) + ")";
+                return false;
+            }
+
+            // T8-09 review point 1: also check that the accessor fits within
+            // its own bufferView, not just the full buffer.
+            if (!AccessorRangeFitsInBufferView(accessor.byteOffset, accessor.count, stride, elementSize, view->byteLength))
+            {
+                outError = fieldLabel + ": accessor data range exceeds bufferView byteLength (" +
+                           std::to_string(view->byteLength) + ")";
+                return false;
+            }
+
+            if (accessor.count > 0)
+            {
+                outValues.reserve(accessor.count);
+            }
+            const unsigned char* base = buffer->data.data();
             for (size_t i = 0; i < accessor.count; ++i)
             {
-                const float* src = reinterpret_cast<const float*>(data + (i * stride));
-                outValues[i] = math::Vec2{src[0], src[1]};
+                const unsigned char* elem = base + byteOffset + (i * stride);
+                math::Vec2 v{};
+                float cx = 0.0f, cy = 0.0f;
+                ReadScalar(elem, 0 * sizeof(float), cx);
+                ReadScalar(elem, 1 * sizeof(float), cy);
+                v.x = cx; v.y = cy;
+                outValues.push_back(v);
             }
             return true;
         }
 
-        bool ReadIndices(const tinygltf::Model& model, int accessorIndex, std::vector<uint32_t>& outIndices)
+        bool ReadIndices(
+            const tinygltf::Model& model,
+            int accessorIndex,
+            size_t vertexCount,
+            const std::string& fieldLabel,
+            std::vector<uint32_t>& outIndices,
+            std::string& outError)
         {
+            outIndices.clear();
             if (accessorIndex < 0 || accessorIndex >= static_cast<int>(model.accessors.size()))
             {
+                outError = fieldLabel + ": accessor index out of range (" + std::to_string(accessorIndex) + ")";
                 return false;
             }
 
             const tinygltf::Accessor& accessor = model.accessors[accessorIndex];
-            const tinygltf::BufferView* view = nullptr;
-            const unsigned char* data = nullptr;
-            if (!GetAccessorView(model, accessor, view, data))
+            // Indices must be a SCALAR accessor of an unsigned integer type.
+            if (accessor.type != TINYGLTF_TYPE_SCALAR)
             {
+                outError = fieldLabel + ": index accessor must be SCALAR (got type=" +
+                           std::to_string(accessor.type) + ")";
                 return false;
             }
 
@@ -182,28 +486,88 @@ namespace assets
                 elementSize = sizeof(uint32_t);
                 break;
             default:
+                outError = fieldLabel + ": index componentType must be unsigned integer (got " +
+                           std::to_string(accessor.componentType) + ")";
                 return false;
             }
 
-            const size_t stride = accessor.ByteStride(*view) == 0 ? elementSize : accessor.ByteStride(*view);
-            outIndices.resize(accessor.count);
+            const tinygltf::BufferView* view = nullptr;
+            const tinygltf::Buffer* buffer = nullptr;
+            size_t byteOffset = 0;
+            if (!ResolveAccessorBase(model, accessor, fieldLabel, outError, view, buffer, byteOffset))
+            {
+                return false;
+            }
+
+            size_t stride = 0;
+            if (!ResolveStride(accessor, *view, elementSize, fieldLabel, outError, stride))
+            {
+                return false;
+            }
+
+            if (!AccessorRangeFits(byteOffset, accessor.count, stride, elementSize, buffer->data.size()))
+            {
+                outError = fieldLabel + ": index data range [" + std::to_string(byteOffset) + ", +" +
+                           std::to_string(accessor.count) + " x stride " + std::to_string(stride) +
+                           "] exceeds buffer size (" + std::to_string(buffer->data.size()) + ")";
+                return false;
+            }
+
+            // T8-09 review point 1: also check that the accessor fits within
+            // its own bufferView, not just the full buffer.
+            if (!AccessorRangeFitsInBufferView(accessor.byteOffset, accessor.count, stride, elementSize, view->byteLength))
+            {
+                outError = fieldLabel + ": index data range exceeds bufferView byteLength (" +
+                           std::to_string(view->byteLength) + ")";
+                return false;
+            }
+
+            if (accessor.count > 0)
+            {
+                outIndices.reserve(accessor.count);
+            }
+            const unsigned char* base = buffer->data.data();
             for (size_t i = 0; i < accessor.count; ++i)
             {
-                const unsigned char* src = data + (i * stride);
+                const unsigned char* elem = base + byteOffset + (i * stride);
+                uint32_t index = 0;
                 switch (accessor.componentType)
                 {
                 case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
-                    outIndices[i] = static_cast<uint32_t>(*reinterpret_cast<const uint8_t*>(src));
+                {
+                    uint8_t v = 0;
+                    ReadScalar(elem, 0, v);
+                    index = static_cast<uint32_t>(v);
                     break;
+                }
                 case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
-                    outIndices[i] = static_cast<uint32_t>(*reinterpret_cast<const uint16_t*>(src));
+                {
+                    uint16_t v = 0;
+                    ReadScalar(elem, 0, v);
+                    index = static_cast<uint32_t>(v);
                     break;
+                }
                 case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
-                    outIndices[i] = *reinterpret_cast<const uint32_t*>(src);
+                {
+                    uint32_t v = 0;
+                    ReadScalar(elem, 0, v);
+                    index = v;
                     break;
+                }
                 default:
+                    outError = fieldLabel + ": unsupported index componentType";
                     return false;
                 }
+
+                // T8-09-REQ-002: every index must address an existing vertex.
+                if (index >= vertexCount)
+                {
+                    outError = fieldLabel + ": index " + std::to_string(i) + " (" +
+                               std::to_string(index) + ") is out of range for " +
+                               std::to_string(vertexCount) + " vertices";
+                    return false;
+                }
+                outIndices.push_back(index);
             }
             return true;
         }
@@ -228,6 +592,11 @@ namespace assets
     bool GltfLoader::LoadFromFile(const std::string& filePath, GltfSceneData& outScene, std::string* outError) const
     {
         LOG_METHOD("GltfLoader", "LoadFromFile");
+
+        // T8-09-REQ-004 (staging): outScene is only populated on success. On any
+        // failure we clear it and leave it empty, so an invalid asset never leaves
+        // outScene partially accepted. The initial clear below establishes that
+        // invariant; the staging buffers are committed to outScene only at the end.
         outScene.meshes.clear();
         outScene.materials.clear();
         outScene.nodes.clear();
@@ -258,7 +627,9 @@ namespace assets
 
         const std::filesystem::path baseDir = std::filesystem::path(filePath).parent_path();
 
-        outScene.materials.reserve(model.materials.size());
+        // --- Materials (staged) ---
+        std::vector<GltfMaterialData> stagedMaterials;
+        stagedMaterials.reserve(model.materials.size());
         for (const auto& mat : model.materials)
         {
             GltfMaterialData m{};
@@ -312,17 +683,33 @@ namespace assets
                     }
                 }
             }
-            outScene.materials.push_back(std::move(m));
+            stagedMaterials.push_back(std::move(m));
         }
 
-        outScene.meshes.reserve(model.meshes.size());
-        for (const tinygltf::Mesh& mesh : model.meshes)
+        // --- Meshes (staged) ---
+        //
+        // Policy (T8-09-REQ-003): a primitive that is not renderable as a
+        // triangle mesh (mode != TRIANGLES, or no POSITION attribute) is
+        // legitimately skipped — it is not a malformed asset. A primitive whose
+        // buffer data is structurally invalid (bad offset/stride/count/type,
+        // out-of-range vertex index, truncated buffer) is a malformed-asset
+        // error: we return false with an explicit message identifying the
+        // primitive/accessor/field (T8-09-AC-003) instead of silently dropping
+        // it, and outScene is left empty (REQ-004 staging invariant).
+        std::vector<GltfMeshData> stagedMeshes;
+        stagedMeshes.reserve(model.meshes.size());
+        for (size_t meshIndex = 0; meshIndex < model.meshes.size(); ++meshIndex)
         {
+            const tinygltf::Mesh& mesh = model.meshes[meshIndex];
             GltfMeshData meshData{};
             meshData.name = mesh.name;
 
-            for (const tinygltf::Primitive& primitive : mesh.primitives)
+            for (size_t primIndex = 0; primIndex < mesh.primitives.size(); ++primIndex)
             {
+                const tinygltf::Primitive& primitive = mesh.primitives[primIndex];
+                const std::string primLabel = "mesh[" + std::to_string(meshIndex) + "].primitive[" +
+                                              std::to_string(primIndex) + "]";
+
                 if (primitive.mode != TINYGLTF_MODE_TRIANGLES)
                 {
                     continue;
@@ -334,10 +721,15 @@ namespace assets
                     continue;
                 }
 
+                std::string readError;
                 std::vector<math::Vec3> positions;
-                if (!ReadVec3Accessor(model, posIt->second, positions))
+                if (!ReadVec3Accessor(model, posIt->second, primLabel + ".POSITION", positions, readError))
                 {
-                    continue;
+                    if (outError)
+                    {
+                        *outError += readError;
+                    }
+                    return false;
                 }
 
                 std::vector<math::Vec3> normals(positions.size(), math::Vec3{0.0f, 0.0f, 1.0f});
@@ -345,7 +737,16 @@ namespace assets
                 if (normalIt != primitive.attributes.end())
                 {
                     std::vector<math::Vec3> tempNormals;
-                    if (ReadVec3Accessor(model, normalIt->second, tempNormals) && tempNormals.size() == positions.size())
+                    std::string normalError;
+                    if (!ReadVec3Accessor(model, normalIt->second, primLabel + ".NORMAL", tempNormals, normalError))
+                    {
+                        if (outError)
+                        {
+                            *outError += normalError;
+                        }
+                        return false;
+                    }
+                    if (tempNormals.size() == positions.size())
                     {
                         normals = std::move(tempNormals);
                     }
@@ -356,7 +757,16 @@ namespace assets
                 if (uvIt != primitive.attributes.end())
                 {
                     std::vector<math::Vec2> tempUvs;
-                    if (ReadVec2Accessor(model, uvIt->second, tempUvs) && tempUvs.size() == positions.size())
+                    std::string uvError;
+                    if (!ReadVec2Accessor(model, uvIt->second, primLabel + ".TEXCOORD_0", tempUvs, uvError))
+                    {
+                        if (outError)
+                        {
+                            *outError += uvError;
+                        }
+                        return false;
+                    }
+                    if (tempUvs.size() == positions.size())
                     {
                         uvs = std::move(tempUvs);
                     }
@@ -374,9 +784,14 @@ namespace assets
 
                 if (primitive.indices >= 0)
                 {
-                    if (!ReadIndices(model, primitive.indices, prim.indices))
+                    std::string indexError;
+                    if (!ReadIndices(model, primitive.indices, positions.size(), primLabel + ".indices", prim.indices, indexError))
                     {
-                        continue;
+                        if (outError)
+                        {
+                            *outError += indexError;
+                        }
+                        return false;
                     }
                 }
                 else
@@ -393,11 +808,12 @@ namespace assets
 
             if (!meshData.primitives.empty())
             {
-                outScene.meshes.push_back(std::move(meshData));
+                stagedMeshes.push_back(std::move(meshData));
             }
         }
 
-        outScene.nodes.resize(model.nodes.size());
+        // --- Nodes (staged) ---
+        std::vector<GltfNodeData> stagedNodes(model.nodes.size());
         for (size_t i = 0; i < model.nodes.size(); ++i)
         {
             const tinygltf::Node& n = model.nodes[i];
@@ -432,39 +848,40 @@ namespace assets
             {
                 node.children.push_back(child);
             }
-            outScene.nodes[i] = std::move(node);
+            stagedNodes[i] = std::move(node);
         }
 
-        for (size_t p = 0; p < outScene.nodes.size(); ++p)
+        for (size_t p = 0; p < stagedNodes.size(); ++p)
         {
-            for (int child : outScene.nodes[p].children)
+            for (int child : stagedNodes[p].children)
             {
-                if (child >= 0 && child < static_cast<int>(outScene.nodes.size()))
+                if (child >= 0 && child < static_cast<int>(stagedNodes.size()))
                 {
-                    outScene.nodes[static_cast<size_t>(child)].parentIndex = static_cast<int>(p);
+                    stagedNodes[static_cast<size_t>(child)].parentIndex = static_cast<int>(p);
                 }
             }
         }
 
+        std::vector<int> stagedRootNodes;
         if (model.defaultScene >= 0 && model.defaultScene < static_cast<int>(model.scenes.size()))
         {
             for (int root : model.scenes[model.defaultScene].nodes)
             {
-                outScene.rootNodes.push_back(root);
+                stagedRootNodes.push_back(root);
             }
         }
         else
         {
-            for (size_t i = 0; i < outScene.nodes.size(); ++i)
+            for (size_t i = 0; i < stagedNodes.size(); ++i)
             {
-                if (outScene.nodes[i].parentIndex < 0)
+                if (stagedNodes[i].parentIndex < 0)
                 {
-                    outScene.rootNodes.push_back(static_cast<int>(i));
+                    stagedRootNodes.push_back(static_cast<int>(i));
                 }
             }
         }
 
-        if (outScene.meshes.empty())
+        if (stagedMeshes.empty())
         {
             if (outError)
             {
@@ -473,6 +890,11 @@ namespace assets
             return false;
         }
 
+        // --- Commit staging to outScene (only on success) ---
+        outScene.materials = std::move(stagedMaterials);
+        outScene.meshes = std::move(stagedMeshes);
+        outScene.nodes = std::move(stagedNodes);
+        outScene.rootNodes = std::move(stagedRootNodes);
         return true;
     }
 }

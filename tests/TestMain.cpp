@@ -8,6 +8,7 @@ bool RunSceneRepositoryTests();
 bool RunSceneLoadValidationTests();
 bool RunDirtyStateTests();
 bool RunProjectSwitchTests();
+bool RunGltfLoaderTests();
 
 int main()
 {
@@ -38,6 +39,10 @@ int main()
             return 1;
         }
         if (!RunProjectSwitchTests())
+        {
+            return 1;
+        }
+        if (!RunGltfLoaderTests())
         {
             return 1;
         }

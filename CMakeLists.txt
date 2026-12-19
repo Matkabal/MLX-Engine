@@ -84,6 +84,9 @@ add_library(mlx_core STATIC
     engine/core/Application.cpp
     engine/core/EngineContext.cpp
     engine/core/ProjectManager.cpp
+    # T8-08: transactional project switching. Lives in mlx_core (not mlx_editor)
+    # so engine_tests can link and exercise the same logic the editor runs.
+    engine/core/ProjectSwitchCoordinator.cpp
     src/core/Logger.cpp
     src/core/Paths.cpp
     src/core/Window.cpp
@@ -198,6 +201,7 @@ add_executable(engine_tests
     tests/scene_repository_tests.cpp
     tests/dirty_state_tests.cpp
     tests/project_switch_tests.cpp
+    tests/gltf_loader_tests.cpp
 )
 mlx_target_defaults(engine_tests)
 target_link_libraries(engine_tests PRIVATE mlx_assets mlx_core mlx_ecs mlx_math mlx_reflection mlx_scene)
