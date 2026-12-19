@@ -202,6 +202,7 @@ add_executable(engine_tests
     tests/dirty_state_tests.cpp
     tests/project_switch_tests.cpp
     tests/gltf_loader_tests.cpp
+    tests/asset_manager_tests.cpp
 )
 mlx_target_defaults(engine_tests)
 target_link_libraries(engine_tests PRIVATE mlx_assets mlx_core mlx_ecs mlx_math mlx_reflection mlx_scene)

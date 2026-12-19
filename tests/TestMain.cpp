@@ -9,6 +9,7 @@ bool RunSceneLoadValidationTests();
 bool RunDirtyStateTests();
 bool RunProjectSwitchTests();
 bool RunGltfLoaderTests();
+bool RunAssetManagerTests();
 
 int main()
 {
@@ -43,6 +44,10 @@ int main()
             return 1;
         }
         if (!RunGltfLoaderTests())
+        {
+            return 1;
+        }
+        if (!RunAssetManagerTests())
         {
             return 1;
         }
