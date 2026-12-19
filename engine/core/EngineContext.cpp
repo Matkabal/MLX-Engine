@@ -45,24 +45,24 @@ namespace core
         return true;
     }
 
-    void EngineContext::ResizeRenderer(uint32_t width, uint32_t height)
+    bool EngineContext::ResizeRenderer(uint32_t width, uint32_t height)
     {
         if (!renderContext_ || !renderer_)
         {
-            return;
+            return false;
         }
 
         const bool resized = renderContext_->Resize(width, height);
         if (resized)
         {
             renderer_->OnResize(width, height);
+            return true;
         }
-        else
-        {
-            LOG_WARN("EngineContext", "ResizeRenderer",
-                std::string("Resize failed; renderer state preserved") +
-                " (requested " + std::to_string(width) + "x" + std::to_string(height) + ")");
-        }
+
+        LOG_WARN("EngineContext", "ResizeRenderer",
+            std::string("Resize failed; renderer state preserved") +
+            " (requested " + std::to_string(width) + "x" + std::to_string(height) + ")");
+        return false;
     }
 
     void EngineContext::SetViewport(uint32_t x, uint32_t y, uint32_t width, uint32_t height)

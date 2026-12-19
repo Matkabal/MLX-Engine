@@ -43,9 +43,13 @@ namespace runtime
 
     void RuntimeApplication::OnWindowResized(uint32_t width, uint32_t height)
     {
-        engineContext_.ResizeRenderer(width, height);
-        engineContext_.SetViewport(0, 0, width, height);
-        UpdateCamera();
+        // T8-11: only update viewport if resize succeeded; otherwise keep
+        // the last valid configuration.
+        if (engineContext_.ResizeRenderer(width, height))
+        {
+            engineContext_.SetViewport(0, 0, width, height);
+            UpdateCamera();
+        }
     }
 
     void RuntimeApplication::UpdateCamera()

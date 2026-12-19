@@ -192,7 +192,10 @@ namespace renderer
             std::memcpy(frame.mvp, axisMvp.m, sizeof(frame.mvp));
             D3D11_MAPPED_SUBRESOURCE mapped{};
             HRESULT hr = deviceContext->Map(frameConstantsBuffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
-            ThrowIfFailed(hr, "Failed to map frame constants.");
+            if (!ThrowIfFailed(hr, "Failed to map frame constants."))
+            {
+                return;
+            }
             std::memcpy(mapped.pData, &frame, sizeof(frame));
             deviceContext->Unmap(frameConstantsBuffer_.Get(), 0);
             ID3D11Buffer* vcb = frameConstantsBuffer_.Get();
@@ -204,7 +207,10 @@ namespace renderer
             material.albedo[2] = 1.0f;
             material.albedo[3] = 1.0f;
             hr = deviceContext->Map(materialConstantsBuffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
-            ThrowIfFailed(hr, "Failed to map material constants.");
+            if (!ThrowIfFailed(hr, "Failed to map material constants."))
+            {
+                return;
+            }
             std::memcpy(mapped.pData, &material, sizeof(material));
             deviceContext->Unmap(materialConstantsBuffer_.Get(), 0);
             ID3D11Buffer* pcb = materialConstantsBuffer_.Get();
@@ -300,7 +306,10 @@ namespace renderer
 
                     D3D11_MAPPED_SUBRESOURCE mapped{};
                     HRESULT hr = deviceContext->Map(frameConstantsBuffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
-                    ThrowIfFailed(hr, "Failed to map frame constants buffer.");
+                    if (!ThrowIfFailed(hr, "Failed to map frame constants buffer."))
+                    {
+                        continue;
+                    }
                     std::memcpy(mapped.pData, &frame, sizeof(frame));
                     deviceContext->Unmap(frameConstantsBuffer_.Get(), 0);
                     ID3D11Buffer* vcb = frameConstantsBuffer_.Get();
@@ -309,7 +318,10 @@ namespace renderer
                     MaterialConstants material{};
                     std::memcpy(material.albedo, obj.albedo, sizeof(material.albedo));
                     hr = deviceContext->Map(materialConstantsBuffer_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
-                    ThrowIfFailed(hr, "Failed to map material constants buffer.");
+                    if (!ThrowIfFailed(hr, "Failed to map material constants buffer."))
+                    {
+                        continue;
+                    }
                     std::memcpy(mapped.pData, &material, sizeof(material));
                     deviceContext->Unmap(materialConstantsBuffer_.Get(), 0);
                     ID3D11Buffer* pcb = materialConstantsBuffer_.Get();
@@ -353,7 +365,10 @@ namespace renderer
         D3D11_SUBRESOURCE_DATA vbData{};
         vbData.pSysMem = obj.dynamicVertices.data();
         HRESULT hr = device->CreateBuffer(&vbDesc, &vbData, obj.mesh.vb.handle.GetAddressOf());
-        ThrowIfFailed(hr, "Failed to create object vertex buffer.");
+        if (!ThrowIfFailed(hr, "Failed to create object vertex buffer."))
+        {
+            return false;
+        }
 
         D3D11_BUFFER_DESC ibDesc{};
         ibDesc.Usage = D3D11_USAGE_DEFAULT;
@@ -363,7 +378,10 @@ namespace renderer
         D3D11_SUBRESOURCE_DATA ibData{};
         ibData.pSysMem = obj.indices.data();
         hr = device->CreateBuffer(&ibDesc, &ibData, obj.mesh.ib.handle.GetAddressOf());
-        ThrowIfFailed(hr, "Failed to create object index buffer.");
+        if (!ThrowIfFailed(hr, "Failed to create object index buffer."))
+        {
+            return false;
+        }
         return true;
     }
 
@@ -379,7 +397,11 @@ namespace renderer
         cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         HRESULT hr = device->CreateBuffer(&cbDesc, nullptr, frameConstantsBuffer_.GetAddressOf());
-        ThrowIfFailed(hr, "Failed to create frame constants buffer.");
+        if (!ThrowIfFailed(hr, "Failed to create frame constants buffer."))
+        {
+            frameConstantsBuffer_.Reset();
+            return false;
+        }
         return true;
     }
 
@@ -395,7 +417,11 @@ namespace renderer
         cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         HRESULT hr = device->CreateBuffer(&cbDesc, nullptr, materialConstantsBuffer_.GetAddressOf());
-        ThrowIfFailed(hr, "Failed to create material constants buffer.");
+        if (!ThrowIfFailed(hr, "Failed to create material constants buffer."))
+        {
+            materialConstantsBuffer_.Reset();
+            return false;
+        }
         return true;
     }
 
@@ -412,7 +438,11 @@ namespace renderer
         desc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
         desc.MaxLOD = D3D11_FLOAT32_MAX;
         HRESULT hr = device->CreateSamplerState(&desc, linearSampler_.GetAddressOf());
-        ThrowIfFailed(hr, "Failed to create linear sampler.");
+        if (!ThrowIfFailed(hr, "Failed to create linear sampler."))
+        {
+            linearSampler_.Reset();
+            return false;
+        }
         return true;
     }
 
@@ -428,7 +458,11 @@ namespace renderer
         desc.FrontCounterClockwise = TRUE;
         desc.DepthClipEnable = TRUE;
         HRESULT hr = device->CreateRasterizerState(&desc, rasterizerState_.GetAddressOf());
-        ThrowIfFailed(hr, "Failed to create rasterizer state.");
+        if (!ThrowIfFailed(hr, "Failed to create rasterizer state."))
+        {
+            rasterizerState_.Reset();
+            return false;
+        }
         return true;
     }
 
@@ -473,7 +507,11 @@ namespace renderer
         D3D11_SUBRESOURCE_DATA vbData{};
         vbData.pSysMem = axisVertices;
         HRESULT hr = device->CreateBuffer(&vbDesc, &vbData, axisVertexBuffer_.GetAddressOf());
-        ThrowIfFailed(hr, "Failed to create axis vertex buffer.");
+        if (!ThrowIfFailed(hr, "Failed to create axis vertex buffer."))
+        {
+            axisVertexBuffer_.Reset();
+            return false;
+        }
 
         D3D11_BUFFER_DESC ibDesc{};
         ibDesc.Usage = D3D11_USAGE_IMMUTABLE;
@@ -482,7 +520,12 @@ namespace renderer
         D3D11_SUBRESOURCE_DATA ibData{};
         ibData.pSysMem = axisIndices;
         hr = device->CreateBuffer(&ibDesc, &ibData, axisIndexBuffer_.GetAddressOf());
-        ThrowIfFailed(hr, "Failed to create axis index buffer.");
+        if (!ThrowIfFailed(hr, "Failed to create axis index buffer."))
+        {
+            axisVertexBuffer_.Reset();
+            axisIndexBuffer_.Reset();
+            return false;
+        }
         return true;
     }
 
@@ -670,6 +713,13 @@ namespace renderer
         }
         if (FAILED(hr))
         {
+            LOG_ERROR("Dx11Renderer", "GetOrCreateTextureSrv",
+                std::string("Failed to create texture (HRESULT 0x") +
+                ([](HRESULT code) {
+                    char buf[16];
+                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
+                    return std::string(buf);
+                })(hr) + ") for path: " + (texturePath.empty() ? "<white>" : texturePath));
             return nullptr;
         }
 
@@ -677,6 +727,13 @@ namespace renderer
         hr = device->CreateShaderResourceView(texture.Get(), nullptr, srv.GetAddressOf());
         if (FAILED(hr))
         {
+            LOG_ERROR("Dx11Renderer", "GetOrCreateTextureSrv",
+                std::string("Failed to create SRV (HRESULT 0x") +
+                ([](HRESULT code) {
+                    char buf[16];
+                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
+                    return std::string(buf);
+                })(hr) + ") for path: " + (texturePath.empty() ? "<white>" : texturePath));
             return nullptr;
         }
 
@@ -729,18 +786,17 @@ namespace renderer
         return !outVertices.empty() && !outIndices.empty();
     }
 
-    void Dx11Renderer::ThrowIfFailed(HRESULT hr, const char* message)
+    bool Dx11Renderer::ThrowIfFailed(HRESULT hr, const char* message)
     {
         if (FAILED(hr))
         {
-            const std::string msg = std::string(message) + " (HRESULT 0x" +
-                ([](HRESULT code) {
-                    char buf[16];
-                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
-                    return std::string(buf);
-                })(hr) + ")";
+            char buf[16];
+            snprintf(buf, sizeof(buf), "0x%08X", static_cast<unsigned long>(hr));
+            const std::string msg = std::string(message) + " (HRESULT " + buf + ")";
             LOG_ERROR("Dx11Renderer", "ThrowIfFailed", msg);
             MessageBoxA(nullptr, msg.c_str(), "DX11 Renderer Error", MB_ICONERROR | MB_OK);
+            return false;
         }
+        return true;
     }
 }

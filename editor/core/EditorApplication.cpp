@@ -157,7 +157,12 @@ namespace editor
         if (engineContext_.RenderContext().GetBackendType() == renderer::RenderBackendType::DirectX11)
         {
             auto* dx11Context = static_cast<renderer::Dx11Context*>(&engineContext_.RenderContext());
-            dx11Context->CreateSceneRenderTarget(1280, 720);  // Initial size, will be resized in first frame
+            if (!dx11Context->CreateSceneRenderTarget(1280, 720))  // Initial size, will be resized in first frame
+            {
+                LOG_ERROR("EditorApplication", "OnInitialize", "Failed to create scene render target");
+                MessageBoxA(nullptr, "Failed to create scene render target.", "MLX Editor Error", MB_ICONERROR | MB_OK);
+                return false;
+            }
             LOG_INFO("EditorApplication", "OnInitialize", "Scene render target created");
         }
 
@@ -232,7 +237,10 @@ namespace editor
             if (engineContext_.RenderContext().GetBackendType() == renderer::RenderBackendType::DirectX11)
             {
                 auto* dx11Context = static_cast<renderer::Dx11Context*>(&engineContext_.RenderContext());
-                dx11Context->ResizeSceneRenderTarget(static_cast<uint32_t>(nodeWidth), static_cast<uint32_t>(nodeHeight));
+                if (!dx11Context->ResizeSceneRenderTarget(static_cast<uint32_t>(nodeWidth), static_cast<uint32_t>(nodeHeight)))
+                {
+                    LOG_WARN("EditorApplication", "OnFrame", "Scene render target resize failed; keeping last valid state");
+                }
             }
         }
 
@@ -506,13 +514,14 @@ namespace editor
         }
 
         viewport_.ResizeWindow(width, height);
-        engineContext_.ResizeRenderer(width, height);
-        // WM_SIZE may arrive during window creation/show, before the renderer
-        // and editor UI exist (ApplyViewportLayout would dereference a null
-        // renderer). Skip the layout until initialization is complete.
-        if (uiReady_)
+        // T8-11: only apply layout/viewport when the renderer accepted the
+        // new size; on failure keep the last valid configuration.
+        if (engineContext_.ResizeRenderer(width, height))
         {
-            ApplyViewportLayout();
+            if (uiReady_)
+            {
+                ApplyViewportLayout();
+            }
         }
     }
 

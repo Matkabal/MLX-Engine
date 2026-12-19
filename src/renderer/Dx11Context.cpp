@@ -14,9 +14,60 @@ namespace
 
 namespace renderer
 {
+    namespace
+    {
+        std::string FormatHresult(HRESULT hr)
+        {
+            char buf[16];
+            snprintf(buf, sizeof(buf), "0x%08X", static_cast<unsigned long>(hr));
+            return std::string(buf);
+        }
+    }
+
+    void Dx11Context::ReportDeviceFailure(HRESULT hr, const char* operation)
+    {
+        LOG_ERROR("Dx11Context", operation,
+            std::string(operation) + " failed (HRESULT " + FormatHresult(hr) + ")");
+
+        // REQ-005: distinguish device-removal (device lost) from ordinary
+        // HRESULTs by querying the device's removal reason. The device may
+        // itself be null or the call may fail; treat that as "undetermined".
+        if (device_)
+        {
+            const HRESULT removed = device_->GetDeviceRemovedReason();
+            if (FAILED(removed))
+            {
+                if (removed == DXGI_ERROR_DEVICE_REMOVED || removed == DXGI_ERROR_DEVICE_RESET)
+                {
+                    LOG_ERROR("Dx11Context", operation,
+                        "Device removed/reset detected during " + std::string(operation) +
+                        " (device removed reason " + FormatHresult(removed) +
+                        "); frame loop should stop gracefully — no automatic recovery is attempted.");
+                    return;
+                }
+                LOG_ERROR("Dx11Context", operation,
+                    "Device reported removal reason " + FormatHresult(removed) +
+                    " during " + std::string(operation));
+                return;
+            }
+        }
+        LOG_ERROR("Dx11Context", operation,
+            "Device still active (GetDeviceRemovedReason=S_OK); failure is likely an ordinary HRESULT");
+    }
+
     bool Dx11Context::Initialize(HWND hwnd, uint32_t width, uint32_t height)
     {
         LOG_METHOD("Dx11Context", "Initialize");
+        // T8-11: guard partial re-initialization — release previous resources
+        // so ComPtrs never hold resources bound to a stale window/device.
+        DestroySceneResources();
+        rtv_.Reset();
+        dsv_.Reset();
+        depthTexture_.Reset();
+        swapChain_.Reset();
+        deviceContext_.Reset();
+        device_.Reset();
+
         hwnd_ = hwnd;
         width_ = width;
         height_ = height;
@@ -24,6 +75,12 @@ namespace renderer
         viewportY_ = 0;
         viewportWidth_ = width_;
         viewportHeight_ = height_;
+
+        if (width == 0 || height == 0)
+        {
+            LOG_ERROR("Dx11Context", "Initialize", "Zero window dimensions rejected");
+            return false;
+        }
 
         DXGI_SWAP_CHAIN_DESC scd{};
         scd.BufferDesc.Width = width_;
@@ -62,13 +119,8 @@ namespace renderer
             deviceContext_.GetAddressOf());
         if (FAILED(hr))
         {
-            const std::string msg = std::string("Failed to create D3D11 device and swap chain (HRESULT 0x") +
-                ([](HRESULT code) {
-                    char buf[16];
-                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
-                    return std::string(buf);
-                })(hr) + ")";
-            LOG_ERROR("Dx11Context", "Initialize", msg);
+            ReportDeviceFailure(hr, "D3D11CreateDeviceAndSwapChain");
+            const std::string msg = "Failed to create D3D11 device and swap chain (HRESULT " + FormatHresult(hr) + ")";
             MessageBoxA(nullptr, msg.c_str(), "DX11 Context Error", MB_ICONERROR | MB_OK);
             return false;
         }
@@ -76,12 +128,18 @@ namespace renderer
         if (!CreateBackBufferView())
         {
             LOG_ERROR("Dx11Context", "Initialize", "Failed to create back buffer view");
+            rtv_.Reset();
+            swapChain_.Reset();
             return false;
         }
 
         if (!CreateDepthStencilResources())
         {
             LOG_ERROR("Dx11Context", "Initialize", "Failed to create depth stencil resources");
+            rtv_.Reset();
+            depthTexture_.Reset();
+            dsv_.Reset();
+            swapChain_.Reset();
             return false;
         }
 
@@ -98,15 +156,28 @@ namespace renderer
             return false;
         }
 
-        if (!swapChain_)
+        if (!swapChain_ || !deviceContext_)
         {
             LOG_ERROR("Dx11Context", "Resize", "Swap chain not initialized");
             return false;
         }
 
+        // T8-11: REQ-005 — detect device removal before mutating state.
+        if (device_)
+        {
+            const HRESULT removed = device_->GetDeviceRemovedReason();
+            if (FAILED(removed))
+            {
+                ReportDeviceFailure(removed, "Resize");
+                return false;
+            }
+        }
+
         // Store requested size; will rollback on failure
         const uint32_t prevWidth = width_;
         const uint32_t prevHeight = height_;
+        const uint32_t prevViewportWidth = viewportWidth_;
+        const uint32_t prevViewportHeight = viewportHeight_;
         width_ = width;
         height_ = height;
         viewportWidth_ = width_;
@@ -120,23 +191,34 @@ namespace renderer
         const HRESULT hr = swapChain_->ResizeBuffers(0, width_, height_, DXGI_FORMAT_UNKNOWN, 0);
         if (FAILED(hr))
         {
-            LOG_ERROR("Dx11Context", "Resize", 
-                std::string("Failed to resize swap chain buffers (HRESULT 0x") +
-                ([](HRESULT code) {
-                    char buf[16];
-                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
-                    return std::string(buf);
-                })(hr) + ")");
-            // Rollback to previous size
+            ReportDeviceFailure(hr, "ResizeBuffers");
+            // Rollback to previous size and resources so subsequent frames keep
+            // a consistent (old-size) configuration instead of a half-resized one.
             width_ = prevWidth;
             height_ = prevHeight;
-            viewportWidth_ = width_;
-            viewportHeight_ = height_;
+            viewportWidth_ = prevViewportWidth;
+            viewportHeight_ = prevViewportHeight;
+            const std::string msg = "Failed to resize swap chain buffers (HRESULT " + FormatHresult(hr) + ").";
+            MessageBoxA(nullptr, msg.c_str(), "DX11 Context Error", MB_ICONERROR | MB_OK);
             return false;
         }
 
-        CreateBackBufferView();
-        CreateDepthStencilResources();
+        if (!CreateBackBufferView())
+        {
+            LOG_ERROR("Dx11Context", "Resize", "Failed to recreate back buffer view after resize");
+            rtv_.Reset();
+            swapChain_.Reset();
+            return false;
+        }
+
+        if (!CreateDepthStencilResources())
+        {
+            LOG_ERROR("Dx11Context", "Resize", "Failed to recreate depth stencil after resize");
+            dsv_.Reset();
+            depthTexture_.Reset();
+            return false;
+        }
+
         UpdateViewport();
         return true;
     }
@@ -195,15 +277,9 @@ namespace renderer
             const HRESULT hr = swapChain_->Present(1, 0);
             if (FAILED(hr))
             {
-                // Present failures (e.g., device lost) are logged but don't crash the loop
-                // Caller can detect via subsequent BeginFrame failures and shut down gracefully
-                LOG_ERROR("Dx11Context", "EndFrame",
-                    std::string("Present failed (HRESULT 0x") +
-                    ([](HRESULT code) {
-                        char buf[16];
-                        snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
-                        return std::string(buf);
-                    })(hr) + ") - device may be lost");
+                // T8-11 REQ-005: distinguish device-removal failures from
+                // ordinary HRESULTs (e.g. occluded window) via GetDeviceRemovedReason.
+                ReportDeviceFailure(hr, "Present");
             }
         }
     }
@@ -211,6 +287,11 @@ namespace renderer
     bool Dx11Context::CreateBackBufferView()
     {
         LOG_METHOD("Dx11Context", "CreateBackBufferView");
+        if (!swapChain_ || !device_)
+        {
+            LOG_ERROR("Dx11Context", "CreateBackBufferView", "Swap chain or device not initialized");
+            return false;
+        }
         Microsoft::WRL::ComPtr<ID3D11Texture2D> backBuffer;
         HRESULT hr = swapChain_->GetBuffer(
             0,
@@ -218,26 +299,15 @@ namespace renderer
             reinterpret_cast<void**>(backBuffer.GetAddressOf()));
         if (FAILED(hr))
         {
-            LOG_ERROR("Dx11Context", "CreateBackBufferView",
-                std::string("Failed to get back buffer (HRESULT 0x") +
-                ([](HRESULT code) {
-                    char buf[16];
-                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
-                    return std::string(buf);
-                })(hr) + ")");
+            ReportDeviceFailure(hr, "IDXGISwapChain::GetBuffer");
             return false;
         }
 
         hr = device_->CreateRenderTargetView(backBuffer.Get(), nullptr, rtv_.GetAddressOf());
         if (FAILED(hr))
         {
-            LOG_ERROR("Dx11Context", "CreateBackBufferView",
-                std::string("Failed to create render target view (HRESULT 0x") +
-                ([](HRESULT code) {
-                    char buf[16];
-                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
-                    return std::string(buf);
-                })(hr) + ")");
+            ReportDeviceFailure(hr, "ID3D11Device::CreateRenderTargetView");
+            rtv_.Reset();
             return false;
         }
         return true;
@@ -263,26 +333,17 @@ namespace renderer
         HRESULT hr = device_->CreateTexture2D(&depthDesc, nullptr, depthTexture_.GetAddressOf());
         if (FAILED(hr))
         {
-            LOG_ERROR("Dx11Context", "CreateDepthStencilResources",
-                std::string("Failed to create depth texture (HRESULT 0x") +
-                ([](HRESULT code) {
-                    char buf[16];
-                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
-                    return std::string(buf);
-                })(hr) + ")");
+            ReportDeviceFailure(hr, "ID3D11Device::CreateTexture2D (depth)");
+            depthTexture_.Reset();
             return false;
         }
 
         hr = device_->CreateDepthStencilView(depthTexture_.Get(), nullptr, dsv_.GetAddressOf());
         if (FAILED(hr))
         {
-            LOG_ERROR("Dx11Context", "CreateDepthStencilResources",
-                std::string("Failed to create depth stencil view (HRESULT 0x") +
-                ([](HRESULT code) {
-                    char buf[16];
-                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
-                    return std::string(buf);
-                })(hr) + ")");
+            ReportDeviceFailure(hr, "ID3D11Device::CreateDepthStencilView");
+            dsv_.Reset();
+            depthTexture_.Reset();
             return false;
         }
         return true;
@@ -312,22 +373,6 @@ namespace renderer
             " viewport=" + FormatViewport(viewport_));
     }
 
-    void Dx11Context::ThrowIfFailed(HRESULT hr, const char* message)
-    {
-        LOG_METHOD("Dx11Context", "ThrowIfFailed");
-        if (FAILED(hr))
-        {
-            const std::string msg = std::string(message) + " (HRESULT 0x" +
-                ([](HRESULT code) {
-                    char buf[16];
-                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
-                    return std::string(buf);
-                })(hr) + ")";
-            LOG_ERROR("Dx11Context", "ThrowIfFailed", msg);
-            MessageBoxA(nullptr, msg.c_str(), "DX11 Context Error", MB_ICONERROR | MB_OK);
-        }
-    }
-
     bool Dx11Context::CreateSceneRenderTarget(uint32_t width, uint32_t height)
     {
         if (!device_ || width == 0 || height == 0)
@@ -348,16 +393,17 @@ namespace renderer
         return true;
     }
 
-    void Dx11Context::ResizeSceneRenderTarget(uint32_t width, uint32_t height)
+    bool Dx11Context::ResizeSceneRenderTarget(uint32_t width, uint32_t height)
     {
         if (!device_ || width == 0 || height == 0)
         {
-            return;
+            LOG_WARN("Dx11Context", "ResizeSceneRenderTarget", "Invalid dimensions or uninitialized device");
+            return false;
         }
 
         if (width == sceneTextureWidth_ && height == sceneTextureHeight_)
         {
-            return;  // No change needed
+            return true;  // No change needed
         }
 
         LOG_METHOD("Dx11Context", "ResizeSceneRenderTarget");
@@ -372,7 +418,9 @@ namespace renderer
         {
             LOG_ERROR("Dx11Context", "ResizeSceneRenderTarget", "Failed to recreate scene resources after resize");
             // Keep current dimensions (destroyed); caller can retry or use fallback
+            return false;
         }
+        return true;
     }
 
     void Dx11Context::BeginSceneRender(const float clearColor[4])
@@ -437,39 +485,27 @@ namespace renderer
         HRESULT hr = device_->CreateTexture2D(&colorDesc, nullptr, sceneTexture_.GetAddressOf());
         if (FAILED(hr))
         {
-            LOG_ERROR("Dx11Context", "CreateSceneResources",
-                std::string("Failed to create scene color texture (HRESULT 0x") +
-                ([](HRESULT code) {
-                    char buf[16];
-                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
-                    return std::string(buf);
-                })(hr) + ")");
+            ReportDeviceFailure(hr, "ID3D11Device::CreateTexture2D (scene color)");
+            sceneTexture_.Reset();
             return false;
         }
 
         hr = device_->CreateRenderTargetView(sceneTexture_.Get(), nullptr, sceneRenderTargetView_.GetAddressOf());
         if (FAILED(hr))
         {
-            LOG_ERROR("Dx11Context", "CreateSceneResources",
-                std::string("Failed to create scene render target view (HRESULT 0x") +
-                ([](HRESULT code) {
-                    char buf[16];
-                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
-                    return std::string(buf);
-                })(hr) + ")");
+            ReportDeviceFailure(hr, "ID3D11Device::CreateRenderTargetView (scene)");
+            sceneRenderTargetView_.Reset();
+            sceneTexture_.Reset();
             return false;
         }
 
         hr = device_->CreateShaderResourceView(sceneTexture_.Get(), nullptr, sceneTextureSRV_.GetAddressOf());
         if (FAILED(hr))
         {
-            LOG_ERROR("Dx11Context", "CreateSceneResources",
-                std::string("Failed to create scene texture SRV (HRESULT 0x") +
-                ([](HRESULT code) {
-                    char buf[16];
-                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
-                    return std::string(buf);
-                })(hr) + ")");
+            ReportDeviceFailure(hr, "ID3D11Device::CreateShaderResourceView (scene)");
+            sceneTextureSRV_.Reset();
+            sceneRenderTargetView_.Reset();
+            sceneTexture_.Reset();
             return false;
         }
 
@@ -486,26 +522,23 @@ namespace renderer
         hr = device_->CreateTexture2D(&depthDesc, nullptr, sceneDepthStencil_.GetAddressOf());
         if (FAILED(hr))
         {
-            LOG_ERROR("Dx11Context", "CreateSceneResources",
-                std::string("Failed to create scene depth stencil texture (HRESULT 0x") +
-                ([](HRESULT code) {
-                    char buf[16];
-                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
-                    return std::string(buf);
-                })(hr) + ")");
+            ReportDeviceFailure(hr, "ID3D11Device::CreateTexture2D (scene depth)");
+            sceneDepthStencil_.Reset();
+            sceneTextureSRV_.Reset();
+            sceneRenderTargetView_.Reset();
+            sceneTexture_.Reset();
             return false;
         }
 
         hr = device_->CreateDepthStencilView(sceneDepthStencil_.Get(), nullptr, sceneDepthStencilView_.GetAddressOf());
         if (FAILED(hr))
         {
-            LOG_ERROR("Dx11Context", "CreateSceneResources",
-                std::string("Failed to create scene depth stencil view (HRESULT 0x") +
-                ([](HRESULT code) {
-                    char buf[16];
-                    snprintf(buf, sizeof(buf), "%08X", static_cast<unsigned long>(code));
-                    return std::string(buf);
-                })(hr) + ")");
+            ReportDeviceFailure(hr, "ID3D11Device::CreateDepthStencilView (scene)");
+            sceneDepthStencilView_.Reset();
+            sceneDepthStencil_.Reset();
+            sceneTextureSRV_.Reset();
+            sceneRenderTargetView_.Reset();
+            sceneTexture_.Reset();
             return false;
         }
 

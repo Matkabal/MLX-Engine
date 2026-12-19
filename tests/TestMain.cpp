@@ -10,6 +10,7 @@ bool RunDirtyStateTests();
 bool RunProjectSwitchTests();
 bool RunGltfLoaderTests();
 bool RunAssetManagerTests();
+bool RunT811Dx11ErrorHandlingTests();
 
 int main()
 {
@@ -48,6 +49,10 @@ int main()
             return 1;
         }
         if (!RunAssetManagerTests())
+        {
+            return 1;
+        }
+        if (!RunT811Dx11ErrorHandlingTests())
         {
             return 1;
         }

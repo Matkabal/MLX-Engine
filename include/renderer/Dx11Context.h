@@ -37,7 +37,7 @@ namespace renderer
 
         // Scene render target management for ImGui::Image display
         bool CreateSceneRenderTarget(uint32_t width, uint32_t height);
-        void ResizeSceneRenderTarget(uint32_t width, uint32_t height);
+        bool ResizeSceneRenderTarget(uint32_t width, uint32_t height);
         void BeginSceneRender(const float clearColor[4]);
         void EndSceneRender();
 
@@ -47,7 +47,11 @@ namespace renderer
         void UpdateViewport();
         bool CreateSceneResources(uint32_t width, uint32_t height);
         void DestroySceneResources();
-        static void ThrowIfFailed(HRESULT hr, const char* message);
+        // T8-11: logs the HRESULT with operation context; additionally queries
+        // GetDeviceRemovedReason() when the device itself may be lost, so
+        // device-removal failures are distinguished from ordinary HRESULTs
+        // (REQ-005). No automatic recovery is attempted.
+        void ReportDeviceFailure(HRESULT hr, const char* operation);
 
     private:
         HWND hwnd_ = nullptr;

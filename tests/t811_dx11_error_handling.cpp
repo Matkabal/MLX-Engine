@@ -1,164 +1,150 @@
-// T8-11: DX11 Structured Error Handling
-// Validates that HRESULT failures are propagated gracefully without ExitProcess
+// T8-11: DX11 Structured Error Handling — tests integrated into engine_tests.
+// Validates that HRESULT failures are propagated gracefully without ExitProcess.
+// Exercises production Dx11Context code paths directly (no simulation).
 
 #include <windows.h>
 #include <d3d11.h>
 #include <string>
 #include <vector>
+#include <stdexcept>
 
 #include "core/Logger.h"
 #include "renderer/Dx11Context.h"
-#include "renderer/Dx11Renderer.h"
 
-// Simple test framework - no external dependencies
-struct TestCase
+namespace
 {
-    std::string name;
-    bool (*func)();
-};
-
-static std::vector<TestCase> g_tests;
-static int g_failures = 0;
-
-#define TEST(name) \
-    static bool test_##name(); \
-    struct Register_##name { \
-        Register_##name() { \
-            g_tests.push_back({#name, test_##name}); \
-        } \
-    } register_##name; \
-    static bool test_##name()
-
-#define ASSERT_TRUE(cond) do { \
-    if (!(cond)) { \
-        ++g_failures; \
-        Logger::Instance().Log(LogLevel::Error, "T811", "Test", \
-            "FAILED: " #cond " at line " + std::to_string(__LINE__)); \
-        return false; \
-    } \
-} while(0)
-
-#define ASSERT_FALSE(cond) ASSERT_TRUE(!(cond))
-
-// Test 1: Resize with zero dimensions should fail gracefully
-TEST(ResizeZeroDimensions)
-{
-    renderer::Dx11Context ctx;
-    // Don't initialize - just test the guard
-    bool result = ctx.Resize(0, 0);
-    ASSERT_FALSE(result);
-    return true;
-}
-
-// Test 2: Resize before initialization should fail
-TEST(ResizeBeforeInitialize)
-{
-    renderer::Dx11Context ctx;
-    bool result = ctx.Resize(800, 600);
-    ASSERT_FALSE(result);
-    return true;
-}
-
-// Test 3: BeginFrame before initialization should fail
-TEST(BeginFrameBeforeInitialize)
-{
-    renderer::Dx11Context ctx;
-    const float clearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-    bool result = ctx.BeginFrame(clearColor);
-    ASSERT_FALSE(result);
-    return true;
-}
-
-// Test 4: EndFrame before initialization should not crash (Present guarded)
-TEST(EndFrameBeforeInitialize)
-{
-    renderer::Dx11Context ctx;
-    // Should not crash even though swapChain_ is null
-    ctx.EndFrame();
-    return true;
-}
-
-// Test 5: CreateSceneRenderTarget with zero dimensions should fail
-TEST(SceneRenderTargetZeroDimensions)
-{
-    renderer::Dx11Context ctx;
-    bool result = ctx.CreateSceneRenderTarget(0, 600);
-    ASSERT_FALSE(result);
-    result = ctx.CreateSceneRenderTarget(800, 0);
-    ASSERT_FALSE(result);
-    return true;
-}
-
-// Test 6: Logger captures error messages (validation that LOG_ERROR works)
-TEST(LoggerErrorCapture)
-{
-    core::Logger::Instance().Clear();
-    core::Logger::Instance().Log(core::LogLevel::Error, "Test", "Test", "T811 test error message");
-    
-    std::vector<core::LogEntry> entries;
-    core::Logger::Instance().GetLogRingSnapshot(entries);
-    
-    bool found = false;
-    for (const auto& entry : entries)
+    bool Require(bool condition, const char* message)
     {
-        if (entry.level == core::LogLevel::Error && 
-            entry.message.find("T811 test error message") != std::string::npos)
+        if (!condition)
         {
-            found = true;
-            break;
+            throw std::runtime_error(message);
         }
+        return true;
     }
-    ASSERT_TRUE(found);
-    return true;
-}
 
-// Test 7: Dx11Renderer Initialize with null HWND should fail gracefully
-TEST(RendererInitializeNullHwnd)
-{
-    renderer::Dx11Renderer renderer;
-    Microsoft::WRL::ComPtr<ID3D11Device> device;
-    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
-    
-    // Initialize with null window should fail
-    bool result = renderer.Initialize(nullptr, device, context, 800, 600);
-    ASSERT_FALSE(result);
-    return true;
-}
-
-int main()
-{
-    Logger::Instance().Log(LogLevel::Info, "T811", "main", "Starting T8-11 DX11 error handling tests");
-    
-    for (const auto& test : g_tests)
+    // T8-11-TEST-001: Resize with zero dimensions must fail without crashing.
+    void TestResizeZeroDimensions()
     {
-        Logger::Instance().Log(LogLevel::Info, "T811", "main", 
-            "Running test: " + test.name);
-        
+        renderer::Dx11Context ctx;
+        Require(!ctx.Resize(0, 0), "T8-11: Resize(0,0) must return false (zero dims rejected).");
+        Require(!ctx.Resize(800, 0), "T8-11: Resize(800,0) must return false.");
+        Require(!ctx.Resize(0, 600), "T8-11: Resize(0,600) must return false.");
+    }
+
+    // T8-11-TEST-002: Resize before initialization must fail gracefully.
+    void TestResizeBeforeInitialize()
+    {
+        renderer::Dx11Context ctx;
+        Require(!ctx.Resize(800, 600), "T8-11: Resize before Initialize must return false.");
+    }
+
+    // T8-11-TEST-003: BeginFrame before initialization must fail.
+    void TestBeginFrameBeforeInitialize()
+    {
+        renderer::Dx11Context ctx;
+        const float clearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        Require(!ctx.BeginFrame(clearColor), "T8-11: BeginFrame before Initialize must return false.");
+    }
+
+    // T8-11-TEST-004: EndFrame before initialization must not crash (Present guarded).
+    void TestEndFrameBeforeInitialize()
+    {
+        renderer::Dx11Context ctx;
+        ctx.EndFrame();  // No swap chain — must be a no-op, not a crash.
+    }
+
+    // T8-11-TEST-005: CreateSceneRenderTarget with zero dimensions must fail.
+    void TestSceneRenderTargetZeroDimensions()
+    {
+        renderer::Dx11Context ctx;
+        Require(!ctx.CreateSceneRenderTarget(0, 600),
+            "T8-11: CreateSceneRenderTarget(0,600) must return false (zero width).");
+        Require(!ctx.CreateSceneRenderTarget(800, 0),
+            "T8-11: CreateSceneRenderTarget(800,0) must return false (zero height).");
+    }
+
+    // T8-11-TEST-006: Logger captures error messages (validates LOG_ERROR path
+    // used by all structured error handling).
+    void TestLoggerErrorCapture()
+    {
+        core::Logger::Instance().Clear();
+        core::Logger::Instance().Log(core::LogLevel::Error, "T811", "Test", "T811 test error message");
+
+        std::vector<core::LogEntry> entries;
+        core::Logger::Instance().GetLogRingSnapshot(entries);
+
+        bool found = false;
+        for (const auto& entry : entries)
+        {
+            if (entry.level == core::LogLevel::Error &&
+                entry.message.find("T811 test error message") != std::string::npos)
+            {
+                found = true;
+                break;
+            }
+        }
+        Require(found, "T8-11: Logger did not capture the T811 error message.");
+    }
+
+    // T8-11-TEST-007: Scene render target resize with invalid dimensions must
+    // fail gracefully (device not initialized path).
+    void TestResizeSceneRenderTargetInvalidDims()
+    {
+        renderer::Dx11Context ctx;
+        Require(!ctx.ResizeSceneRenderTarget(0, 600),
+            "T8-11: ResizeSceneRenderTarget(0,600) must return false (zero width).");
+        Require(!ctx.ResizeSceneRenderTarget(800, 0),
+            "T8-11: ResizeSceneRenderTarget(800,0) must return false (zero height).");
+    }
+}
+
+bool RunT811Dx11ErrorHandlingTests()
+{
+    core::Logger::Instance().Log(core::LogLevel::Info, "T811", "main",
+        "Starting T8-11 DX11 error handling tests");
+
+    const std::vector<std::pair<const char*, void(*)()>> tests = {
+        {"ResizeZeroDimensions", TestResizeZeroDimensions},
+        {"ResizeBeforeInitialize", TestResizeBeforeInitialize},
+        {"BeginFrameBeforeInitialize", TestBeginFrameBeforeInitialize},
+        {"EndFrameBeforeInitialize", TestEndFrameBeforeInitialize},
+        {"SceneRenderTargetZeroDimensions", TestSceneRenderTargetZeroDimensions},
+        {"LoggerErrorCapture", TestLoggerErrorCapture},
+        {"ResizeSceneRenderTargetInvalidDims", TestResizeSceneRenderTargetInvalidDims},
+    };
+
+    int failures = 0;
+    for (const auto& [name, func] : tests)
+    {
+        core::Logger::Instance().Log(core::LogLevel::Info, "T811", "main",
+            std::string("Running test: ") + name);
         try
         {
-            if (!test.func())
-            {
-                Logger::Instance().Log(LogLevel::Error, "T811", "main",
-                    "Test FAILED: " + test.name);
-                ++g_failures;
-            }
-            else
-            {
-                Logger::Instance().Log(LogLevel::Info, "T811", "main",
-                    "Test PASSED: " + test.name);
-            }
+            func();
+            core::Logger::Instance().Log(core::LogLevel::Info, "T811", "main",
+                std::string("Test PASSED: ") + name);
+        }
+        catch (const std::exception& ex)
+        {
+            ++failures;
+            core::Logger::Instance().Log(core::LogLevel::Error, "T811", "main",
+                std::string("Test FAILED: ") + name + " — " + ex.what());
         }
         catch (...)
         {
-            Logger::Instance().Log(LogLevel::Error, "T811", "main",
-                "Test CRASHED: " + test.name);
-            ++g_failures;
+            ++failures;
+            core::Logger::Instance().Log(core::LogLevel::Error, "T811", "main",
+                std::string("Test CRASHED: ") + name);
         }
     }
-    
-    Logger::Instance().Log(LogLevel::Info, "T811", "main",
-        "Completed: " + std::to_string(g_tests.size()) + " tests, " +
-        std::to_string(g_failures) + " failures");
-    
-    return g_failures > 0 ? 1 : 0;
+
+    core::Logger::Instance().Log(core::LogLevel::Info, "T811", "main",
+        "Completed: " + std::to_string(tests.size()) + " tests, " +
+        std::to_string(failures) + " failures");
+
+    if (failures > 0)
+    {
+        throw std::runtime_error("T8-11: " + std::to_string(failures) + " test(s) failed.");
+    }
+    return true;
 }

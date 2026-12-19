@@ -58,7 +58,9 @@ namespace renderer
             float albedo[4] = {1.0f, 1.0f, 1.0f, 1.0f};
         };
 
-        static void ThrowIfFailed(HRESULT hr, const char* message);
+        // T8-11: reports the HRESULT and returns false on failure so callers
+        // abort dependent operations instead of using invalid resources.
+        bool ThrowIfFailed(HRESULT hr, const char* message);
         bool CreateRenderObjectBuffers(ID3D11Device* device, RenderObject& obj);
         bool BuildMeshFromAssets(
             const std::vector<assets::LoadedGltfAsset>& assets,
